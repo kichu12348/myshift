@@ -1,5 +1,5 @@
 import { addMonths, getMonthEndDate, getMonthStartDate } from '../calendar';
-import { addDays, daysBetween, formatLocalDate, isLocalDate, parseLocalDate } from '../dates';
+import { addDays, daysBetween, isLocalDate } from '../dates';
 import type { LocalDate } from '../types/dates';
 import { computeShiftDurationMinutes } from '../stats';
 import type { ResolvedShift } from '../types/resolvedShift';
@@ -11,15 +11,36 @@ import type {
   FinanceValueMode,
   MonthlyFinanceConfig,
   MonthlyFinanceEntry,
-  MonthlyWaterfallResult,
   PayCycleLengthUnit,
   PayCycleProfile,
+  PayCycleSettings,
   PayPeriodShiftEarnings,
   PayPeriodWindowResult,
-  WaterfallItem,
 } from './types';
 
+import { DEFAULT_PAY_CYCLE_SETTINGS, monthlyCutoff } from './payPeriods';
+import { computeWeeklyEarnings, type WeeklyEarningsOptions } from './weeklyEarnings';
+import type { PayPeriodEarnings } from './types';
+
 export * from './types';
+export * from './waterfall';
+export {
+  computePaycheckWaterfall,
+  computeMonthAggregateWaterfall,
+  type PaycheckWaterfallOptions,
+  type PaycheckWaterfall,
+  type MonthAggregateWaterfall,
+} from './paycheckWaterfall';
+export {
+  generatePayPeriodsForMonth,
+  DEFAULT_PAY_CYCLE_SETTINGS,
+  isPayFrequency,
+  isPaycheckSlot,
+  isPayPeriodKey,
+  isValidPayCycleSettings,
+  isPeriodOverrideMap,
+} from './payPeriods';
+export type { WeeklyEarningsOptions } from './weeklyEarnings';
 
 export const DEFAULT_PAY_CYCLE_PROFILE: PayCycleProfile = {
   isConfigured: false,
@@ -28,69 +49,6 @@ export const DEFAULT_PAY_CYCLE_PROFILE: PayCycleProfile = {
   cycleLengthUnit: 'financial-month',
   cycleLengthDays: 28,
 };
-
-export const DEFAULT_FINANCE_TEMPLATES: ReadonlyArray<Omit<FinanceTemplate, 'id'>> = [
-  {
-    name: 'Income Tax',
-    category: 'tax',
-    valueMode: 'percentage',
-    value: 20,
-    icon: 'percent',
-    color: '#EF4444',
-    sortOrder: 1,
-    isActive: true,
-  },
-  {
-    name: 'Send Money Home',
-    category: 'remittance',
-    valueMode: 'fixed',
-    value: 500,
-    icon: 'send',
-    color: '#5B7DB1',
-    sortOrder: 2,
-    isActive: true,
-  },
-  {
-    name: 'Rent',
-    category: 'expense',
-    valueMode: 'fixed',
-    value: 1200,
-    icon: 'home',
-    color: '#0EA5E9',
-    sortOrder: 3,
-    isActive: true,
-  },
-  {
-    name: 'Utilities',
-    category: 'expense',
-    valueMode: 'fixed',
-    value: 150,
-    icon: 'zap',
-    color: '#F59E0B',
-    sortOrder: 4,
-    isActive: true,
-  },
-  {
-    name: 'Food',
-    category: 'expense',
-    valueMode: 'fixed',
-    value: 400,
-    icon: 'shopping-bag',
-    color: '#10B981',
-    sortOrder: 5,
-    isActive: true,
-  },
-  {
-    name: 'Internet',
-    category: 'expense',
-    valueMode: 'fixed',
-    value: 60,
-    icon: 'wifi',
-    color: '#0EA5E9',
-    sortOrder: 6,
-    isActive: true,
-  },
-];
 
 const ALLOWED_RULE_TYPES: readonly FinanceRuleType[] = [
   'tax',
@@ -139,9 +97,7 @@ export function resolvePayPeriodDates(
   const start = config?.periodStartDate ?? config?.customStartDate;
   const end = config?.periodEndDate ?? config?.customEndDate;
   if (start && end) {
-    return start <= end
-      ? { startDate: start, endDate: end }
-      : { startDate: end, endDate: start };
+    return start <= end ? { startDate: start, endDate: end } : { startDate: end, endDate: start };
   }
   const ym = parseMonthKey(monthKey);
   return {
@@ -166,18 +122,9 @@ export function resolvePayPeriodWindow(
 
   if (profile.cycleLengthUnit === 'financial-month') {
     // End date is paydayDayOfMonth inside monthKey (clamped to the days of this month)
-    const monthEnd = getMonthEndDate(ym);
-    const maxDaysThisMonth = parseLocalDate(monthEnd).day;
-    const clampedThisMonth = Math.min(Math.max(1, profile.paydayDayOfMonth), maxDaysThisMonth);
-    guessedEndDate = formatLocalDate(ym.year, ym.month, clampedThisMonth);
-
-    // Start date is previous payday (in previous month, clamped) + 1 day
-    const prevYm = addMonths(ym, -1);
-    const prevMonthEnd = getMonthEndDate(prevYm);
-    const maxDaysPrevMonth = parseLocalDate(prevMonthEnd).day;
-    const clampedPrevMonth = Math.min(Math.max(1, profile.paydayDayOfMonth), maxDaysPrevMonth);
-    const prevPayday = formatLocalDate(prevYm.year, prevYm.month, clampedPrevMonth);
-    guessedStartDate = addDays(prevPayday, 1);
+    const cutoff = Math.max(1, Math.min(31, profile.paydayDayOfMonth));
+    guessedEndDate = monthlyCutoff(ym, cutoff);
+    guessedStartDate = addDays(monthlyCutoff(addMonths(ym, -1), cutoff), 1);
   } else {
     // cycleLengthUnit === 'days'
     const cycleDays = profile.cycleLengthDays > 0 ? profile.cycleLengthDays : 28;
@@ -213,10 +160,8 @@ export function resolvePayPeriodWindow(
     }
   }
 
-  const effectiveStartDate =
-    config?.periodStartDate ?? config?.customStartDate ?? guessedStartDate;
-  const effectiveEndDate =
-    config?.periodEndDate ?? config?.customEndDate ?? guessedEndDate;
+  const effectiveStartDate = config?.periodStartDate ?? config?.customStartDate ?? guessedStartDate;
+  const effectiveEndDate = config?.periodEndDate ?? config?.customEndDate ?? guessedEndDate;
   const isDateRangeCustomized =
     (config?.periodStartDate !== null && config?.periodStartDate !== undefined) ||
     (config?.periodEndDate !== null && config?.periodEndDate !== undefined) ||
@@ -250,17 +195,15 @@ export interface ComputePayPeriodShiftEarningsOptions {
  * Calculates earnings from shifts within the effective pay period window.
  * Filters shifts falling in [startDate..effectiveEndDate] and clamps up to todayDate / referenceNow if mode === 'to-date'.
  */
+export function computePayPeriodShiftEarnings(options: WeeklyEarningsOptions): PayPeriodEarnings;
 export function computePayPeriodShiftEarnings(
   options: ComputePayPeriodShiftEarningsOptions,
-): PayPeriodShiftEarnings {
-  const {
-    shifts,
-    templatesById,
-    config,
-    mode = 'full',
-    referenceNow,
-    payRules,
-  } = options;
+): PayPeriodShiftEarnings;
+export function computePayPeriodShiftEarnings(
+  options: ComputePayPeriodShiftEarningsOptions | WeeklyEarningsOptions,
+): PayPeriodShiftEarnings | PayPeriodEarnings {
+  if ('period' in options) return computeWeeklyEarnings(options);
+  const { shifts, templatesById, config, mode = 'full', referenceNow, payRules } = options;
 
   const startDate = options.startDate ?? options.effectiveStartDate ?? '';
   const baseEndDate = options.endDate ?? options.effectiveEndDate ?? '';
@@ -342,133 +285,6 @@ export function computePayPeriodShiftEarnings(
   };
 }
 
-export interface ComputeWaterfallOptions {
-  readonly entries: ReadonlyArray<MonthlyFinanceEntry>;
-  readonly effectiveGrossPay: number;
-  readonly workingShiftCount?: number;
-}
-
-/**
- * Pure waterfall ledger calculation supporting fixed ($) and percentage (%) values.
- * Evaluates tax entries first, producing netTakeHomePay, then evaluates non-tax entries sequentially.
- */
-export function computeMonthlyWaterfall(options: ComputeWaterfallOptions): MonthlyWaterfallResult {
-  const { entries, effectiveGrossPay, workingShiftCount } = options;
-
-  const taxEntries = entries
-    .filter((e) => e.category === 'tax')
-    .slice()
-    .sort((a, b) => a.sortOrder - b.sortOrder);
-
-  const nonTaxEntries = entries
-    .filter((e) => e.category !== 'tax')
-    .slice()
-    .sort((a, b) => a.sortOrder - b.sortOrder);
-
-  const avgShiftPay =
-    workingShiftCount !== undefined && workingShiftCount > 0 && effectiveGrossPay > 0
-      ? effectiveGrossPay / workingShiftCount
-      : 0;
-
-  let currentTaxBalance = effectiveGrossPay;
-  let totalTaxes = 0;
-  const taxItems: WaterfallItem[] = [];
-
-  for (const entry of taxEntries) {
-    const computedAmount =
-      entry.valueMode === 'percentage'
-        ? Math.round(((effectiveGrossPay * entry.value) / 100) * 100) / 100
-        : Math.round(entry.value * 100) / 100;
-
-    const effectivePercentage =
-      effectiveGrossPay > 0
-        ? Math.round((computedAmount / effectiveGrossPay) * 100 * 100) / 100
-        : 0;
-
-    const balanceBefore = currentTaxBalance;
-    const balanceAfter = Math.round((balanceBefore - computedAmount) * 100) / 100;
-    const isOverdrawn = balanceAfter < 0;
-    const shiftsEquivalent =
-      avgShiftPay > 0 ? Math.round((computedAmount / avgShiftPay) * 10) / 10 : 0;
-
-    totalTaxes = Math.round((totalTaxes + computedAmount) * 100) / 100;
-    currentTaxBalance = balanceAfter;
-
-    taxItems.push({
-      entry,
-      computedAmount,
-      effectivePercentage,
-      balanceBefore,
-      balanceAfter,
-      isOverdrawn,
-      shiftsEquivalent,
-    });
-  }
-
-  const netTakeHomePay = Math.round((effectiveGrossPay - totalTaxes) * 100) / 100;
-
-  let runningBalance = netTakeHomePay;
-  let totalExpenses = 0;
-  let totalRemittances = 0;
-  let totalSavings = 0;
-  const waterfallItems: WaterfallItem[] = [];
-
-  for (const entry of nonTaxEntries) {
-    const computedAmount =
-      entry.valueMode === 'percentage'
-        ? Math.round(((effectiveGrossPay * entry.value) / 100) * 100) / 100
-        : Math.round(entry.value * 100) / 100;
-
-    const effectivePercentage =
-      effectiveGrossPay > 0
-        ? Math.round((computedAmount / effectiveGrossPay) * 100 * 100) / 100
-        : 0;
-
-    const balanceBefore = runningBalance;
-    const balanceAfter = Math.round((balanceBefore - computedAmount) * 100) / 100;
-    const isOverdrawn = balanceAfter < 0;
-    const shiftsEquivalent =
-      avgShiftPay > 0 ? Math.round((computedAmount / avgShiftPay) * 10) / 10 : 0;
-
-    runningBalance = balanceAfter;
-
-    if (entry.category === 'expense') {
-      totalExpenses = Math.round((totalExpenses + computedAmount) * 100) / 100;
-    } else if (entry.category === 'remittance') {
-      totalRemittances = Math.round((totalRemittances + computedAmount) * 100) / 100;
-    } else if (entry.category === 'savings') {
-      totalSavings = Math.round((totalSavings + computedAmount) * 100) / 100;
-    }
-
-    waterfallItems.push({
-      entry,
-      computedAmount,
-      effectivePercentage,
-      balanceBefore,
-      balanceAfter,
-      isOverdrawn,
-      shiftsEquivalent,
-    });
-  }
-
-  const finalRemainingBalance = runningBalance;
-  const isOverdrawn = finalRemainingBalance < 0;
-
-  return {
-    effectiveGrossPay,
-    totalTaxes,
-    netTakeHomePay,
-    totalExpenses,
-    totalRemittances,
-    totalSavings,
-    finalRemainingBalance,
-    isOverdrawn,
-    taxItems,
-    waterfallItems,
-    allItems: [...taxItems, ...waterfallItems],
-  };
-}
-
 /**
  * Clones a month's finance entries into a target month.
  * Preserves each item's valueMode, value, category, name, icon, color, and sortOrder.
@@ -478,6 +294,7 @@ export function cloneMonthFinanceStructure(
   sourceEntries: ReadonlyArray<MonthlyFinanceEntry>,
   targetMonthKey: string,
   idGenerator: () => string,
+  settings?: Partial<PayCycleSettings>,
 ): {
   readonly entries: MonthlyFinanceEntry[];
   readonly config: MonthlyFinanceConfig;
@@ -485,6 +302,7 @@ export function cloneMonthFinanceStructure(
   const entries: MonthlyFinanceEntry[] = sourceEntries.map((entry) => ({
     id: idGenerator(),
     monthKey: targetMonthKey,
+    paycheckSlot: entry.paycheckSlot,
     templateId: entry.templateId,
     name: entry.name,
     category: entry.category,
@@ -497,6 +315,13 @@ export function cloneMonthFinanceStructure(
   }));
 
   const config: MonthlyFinanceConfig = {
+    payFrequency: settings?.payFrequency ?? DEFAULT_PAY_CYCLE_SETTINGS.payFrequency,
+    anchorPaydayDate: settings?.anchorPaydayDate ?? DEFAULT_PAY_CYCLE_SETTINGS.anchorPaydayDate,
+    overtimeMultiplier:
+      settings?.overtimeMultiplier ?? DEFAULT_PAY_CYCLE_SETTINGS.overtimeMultiplier,
+    weeklyOvertimeThresholdHours:
+      settings?.weeklyOvertimeThresholdHours ??
+      DEFAULT_PAY_CYCLE_SETTINGS.weeklyOvertimeThresholdHours,
     monthKey: targetMonthKey,
     customStartDate: null,
     customEndDate: null,
@@ -522,6 +347,7 @@ export function populateMonthFromTemplates(
     .map((template, index) => ({
       id: idGenerator(),
       monthKey: targetMonthKey,
+      paycheckSlot: template.paycheckSlot,
       templateId: template.id,
       name: template.name,
       category: template.category,
@@ -533,3 +359,6 @@ export function populateMonthFromTemplates(
       isPaid: false,
     }));
 }
+
+export { resolveFinanceCycle, periodBounds, type FinanceCycle } from './monthPlan';
+export {previewAllocation} from './allocationPreview';

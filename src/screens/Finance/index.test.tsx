@@ -2,6 +2,7 @@ import { fireEvent, screen, waitFor } from '@testing-library/react-native';
 import { FinanceScreen } from './index';
 import { renderWithProviders } from '@/testing';
 import type { MonthlyFinanceConfig, MonthlyFinanceEntry, PayCycleProfile, Shift } from '@/domain';
+import { getShiftTimes, type LocalDate } from '@/domain';
 import { useFinanceStore, useRotationStore, useShiftStore, useTemplateStore } from '@/store';
 import { haptics } from '@/services';
 
@@ -45,6 +46,9 @@ jest.mock('@/db', () => ({
       getPayCycleProfile: () => mockGetPayCycleProfile(),
       savePayCycleProfile: jest.fn().mockResolvedValue(undefined),
       getMonthlyConfig: (m: string) => mockGetMonthlyConfig(m),
+      replaceMonthStructure: jest
+        .fn<Promise<void>, [MonthlyFinanceConfig, readonly MonthlyFinanceEntry[]]>()
+        .mockResolvedValue(undefined),
       upsertMonthlyConfig: jest.fn().mockResolvedValue(undefined),
       getMonthlyEntries: (m: string) => mockGetMonthlyEntries(m),
       upsertMonthlyEntry: jest.fn().mockResolvedValue(undefined),
@@ -78,6 +82,7 @@ describe('FinanceScreen', () => {
       value: 600,
       icon: 'percent',
       color: '#EF4444',
+      paycheckSlot: 1,
       sortOrder: 1,
       isPaid: false,
     },
@@ -91,6 +96,7 @@ describe('FinanceScreen', () => {
       value: 1000,
       icon: 'home',
       color: '#5B7DB1',
+      paycheckSlot: 1,
       sortOrder: 2,
       isPaid: false,
     },
@@ -104,6 +110,7 @@ describe('FinanceScreen', () => {
       value: 500,
       icon: 'heart',
       color: '#10B981',
+      paycheckSlot: 1,
       sortOrder: 3,
       isPaid: true,
     },
@@ -119,6 +126,7 @@ describe('FinanceScreen', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    useFinanceStore.getState().reset();
     jest.useFakeTimers();
     jest.setSystemTime(new Date('2026-10-15T12:00:00Z'));
 
@@ -147,6 +155,8 @@ describe('FinanceScreen', () => {
   it('renders GrossPayHeroCard with remaining balance and payday pill', async () => {
     await renderWithProviders(<FinanceScreen />);
 
+    expect(screen.queryByLabelText('Paycheck view')).toBeNull();
+    expect(screen.queryByText('P1')).toBeNull();
     // Hero card shows Safe to spend section
     expect(screen.getByText('Safe to spend')).toBeTruthy();
     // Payday pill shows formatted payday
@@ -158,11 +168,11 @@ describe('FinanceScreen', () => {
     expect(screen.getByText('Deductions')).toBeTruthy();
   });
 
-  it('renders EarningsBreakdownCard with total planned deductions and remaining take-home balance', async () => {
+  it('renders EarningsBreakdownCard with taxes and take-home pay before allocations', async () => {
     await renderWithProviders(<FinanceScreen />);
 
     expect(screen.getByText('Deductions')).toBeTruthy();
-    expect(screen.getByText('-$2,100.00')).toBeTruthy();
+    expect(screen.getByText('$2,400.00')).toBeTruthy();
     expect(screen.getByText('Income Tax')).toBeTruthy();
     expect(screen.getAllByText('-$600.00').length).toBeGreaterThanOrEqual(1);
 
@@ -187,6 +197,138 @@ describe('FinanceScreen', () => {
     expect(screen.getByText('Fixed · $900.00 left')).toBeTruthy();
   });
 
+  it.each(['dark', 'light'] as const)(
+    'routes biweekly earnings, overtime and allocations in %s mode',
+    async (theme) => {
+      jest.setSystemTime(new Date('2026-11-05T12:00:00Z'));
+      const monthKey = '2026-11';
+      const config: MonthlyFinanceConfig = {
+        ...sampleConfig,
+        monthKey,
+        payFrequency: 'biweekly',
+        anchorPaydayDate: '2026-11-06',
+        manualGrossOverride: null,
+        periodOverridesByKey: { '2026-11:p2': { manualGrossOverride: 2400 } },
+      };
+      const entries = sampleEntries.map((e): MonthlyFinanceEntry => ({
+        ...e,
+        monthKey,
+        paycheckSlot: e.category === 'tax' ? 0 : e.category === 'expense' ? 2 : 1,
+        ...(e.category === 'tax' ? { valueMode: 'percentage', value: 20 } : {}),
+      }));
+      mockGetMonthlyConfig.mockImplementation((m) =>
+        Promise.resolve(m === monthKey ? config : null),
+      );
+      mockGetMonthlyEntries.mockResolvedValue(entries);
+      const dates: LocalDate[] = ['2026-11-02', '2026-11-03', '2026-11-04', '2026-11-05'];
+      mockGetShiftsByDateRange.mockResolvedValue(
+        dates.map((date): Shift => ({
+          id: date,
+          date,
+          templateId: 'day',
+          name: 'Day',
+          icon: 'sun',
+          color: '#5B7DB1',
+          ...getShiftTimes(date, '07:00', '19:00'),
+          breakMinutes: 0,
+          isOff: false,
+          source: 'manual',
+          rotationId: null,
+          notes: '',
+          reminderOverride: null,
+          createdAt: 0,
+          updatedAt: 0,
+        })),
+      );
+      useTemplateStore.setState({
+        templates: [
+          {
+            id: 'day',
+            name: 'Day',
+            color: '#5B7DB1',
+            icon: 'sun',
+            startTime: '07:00',
+            endTime: '19:00',
+            breakMinutes: 0,
+            hourlyRate: 30,
+            isOff: false,
+            archivedAt: null,
+            reminderOverride: null,
+          },
+        ],
+      });
+      await renderWithProviders(<FinanceScreen />, { theme });
+      expect(screen.getByRole('button', { name: 'P1', selected: true })).toBeTruthy();
+      expect(screen.getByText('Oct 24 – Nov 6 · 8h OT')).toBeTruthy();
+      expect(screen.getByText('$1,560.00')).toBeTruthy();
+      expect(screen.getByText('Sending Money Home')).toBeTruthy();
+      expect(screen.queryByText('Rent')).toBeNull();
+      await fireEvent.press(screen.getByText('P2'));
+      expect(screen.getByText('Rent')).toBeTruthy();
+      expect(screen.queryByText('Sending Money Home')).toBeNull();
+      expect(screen.queryByText(/8h OT/)).toBeNull();
+      expect(screen.getByText('Payday: Nov 20')).toBeTruthy();
+      await fireEvent.press(screen.getByText('All'));
+      expect(screen.getAllByText('Every · 20%')).toHaveLength(2);
+      expect(screen.getByText('P1 · Fixed')).toBeTruthy();
+      expect(screen.getByText('P2 · Fixed')).toBeTruthy();
+      expect(screen.getByText('$3,960.00')).toBeTruthy();
+      await fireEvent.press(screen.getByLabelText('Add allocation'));
+      await fireEvent.press(screen.getAllByText('P2').at(-1) ?? screen.getByText('Paycheck'));
+      await fireEvent.changeText(screen.getByLabelText('Item name'), 'Car Insurance');
+      await fireEvent.changeText(screen.getByLabelText('Item amount'), '100');
+      expect(screen.getByText('$920.00 - $100.00')).toBeTruthy();
+      await fireEvent.press(screen.getByRole('button', { name: 'Add Allocation' }));
+
+      await waitFor(() => {
+        expect(screen.getByText('Car Insurance')).toBeTruthy();
+        expect(screen.getAllByText('P2 · Fixed')).toHaveLength(2);
+      });
+
+      await fireEvent.press(screen.getByText('P1'));
+      expect(screen.queryByText('Car Insurance')).toBeNull();
+
+      await fireEvent.press(screen.getByText('P2'));
+      expect(screen.getByText('Car Insurance')).toBeTruthy();
+    },
+  );
+
+  it('falls back gracefully from P3 when switching from a 3-paycheck month to a 2-paycheck month', async () => {
+    jest.setSystemTime(new Date('2026-10-15T12:00:00Z'));
+    const octConfig: MonthlyFinanceConfig = {
+      ...sampleConfig,
+      monthKey: '2026-10',
+      payFrequency: 'biweekly',
+      anchorPaydayDate: '2026-10-02',
+      manualGrossOverride: null,
+    };
+    const novConfig: MonthlyFinanceConfig = {
+      ...sampleConfig,
+      monthKey: '2026-11',
+      payFrequency: 'biweekly',
+      anchorPaydayDate: '2026-10-02',
+      manualGrossOverride: null,
+    };
+    mockGetMonthlyConfig.mockImplementation((m) =>
+      Promise.resolve(m === '2026-10' ? octConfig : m === '2026-11' ? novConfig : null),
+    );
+    mockGetMonthlyEntries.mockResolvedValue([]);
+    useFinanceStore.setState({
+      monthlyConfigs: { '2026-10': octConfig, '2026-11': novConfig },
+      monthlyEntries: { '2026-10': [], '2026-11': [] },
+    });
+
+    await renderWithProviders(<FinanceScreen />);
+    await fireEvent.press(screen.getByRole('button', { name: 'P3' }));
+    expect(screen.getByRole('button', { name: 'P3', selected: true })).toBeTruthy();
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Next month' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: 'P3' })).toBeNull();
+      expect(screen.getByRole('button', { name: 'P1', selected: true })).toBeTruthy();
+    });
+  });
+
   it('toggles Paid/Sent status on an item with haptic feedback', async () => {
     const selectionSpy = jest.spyOn(haptics, 'selection');
     await renderWithProviders(<FinanceScreen />);
@@ -202,8 +344,9 @@ describe('FinanceScreen', () => {
     expect(selectionSpy).toHaveBeenCalledTimes(1);
     await waitFor(() => {
       const state = useFinanceStore.getState();
-      const updatedEntry =
-        state.monthlyEntries['2026-10']?.find((i) => i.id === 'tax-1' || i.id === 'expense-1');
+      const updatedEntry = state.monthlyEntries['2026-10']?.find(
+        (i) => i.id === 'tax-1' || i.id === 'expense-1',
+      );
       expect(updatedEntry?.isPaid).toBe(true);
     });
     selectionSpy.mockRestore();
@@ -238,7 +381,7 @@ describe('FinanceScreen', () => {
 
     await waitFor(() => {
       const state = useFinanceStore.getState();
-      expect(state.monthlyConfigs['2026-10']?.manualGrossOverride).toBe(4500);
+      expect(state.periodOverridesByKey['2026-10:p1']?.manualGrossOverride).toBe(4500);
     });
   });
 
@@ -260,7 +403,11 @@ describe('FinanceScreen', () => {
 
     await waitFor(() => {
       const state = useFinanceStore.getState();
-      expect(state.payCycleProfile.paydayDayOfMonth).toBe(20);
+      expect(state.periodOverridesByKey['2026-10:p1']).toMatchObject({
+        startDate: '2026-09-21',
+        endDate: '2026-10-20',
+        paydayDate: '2026-10-20',
+      });
     });
   });
 
@@ -318,7 +465,7 @@ describe('FinanceScreen', () => {
 
     // EarningsBreakdownCard immediately reflects the added charge
     await waitFor(() => {
-      expect(screen.getByText('-$2,450.00')).toBeTruthy();
+      expect(screen.getByText('$2,400.00')).toBeTruthy();
       expect(screen.getAllByText('$550.00').length).toBeGreaterThanOrEqual(1);
     });
   });
@@ -335,6 +482,7 @@ describe('FinanceScreen', () => {
         value: 1200,
         icon: 'home',
         color: '#5B7DB1',
+        paycheckSlot: 1,
         sortOrder: 1,
         isPaid: false,
       },

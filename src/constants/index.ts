@@ -16,3 +16,4 @@ export {
   WEEKDAY_FULL_NAMES,
   WEEKDAY_SHORT_NAMES,
 } from './calendar';
+export { DEFAULT_FINANCE_TEMPLATES } from './financeTemplates';

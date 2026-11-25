@@ -6,7 +6,7 @@ import type { FinanceRuleType } from '@/domain';
 import { haptics } from '@/services';
 import { makeStyles, useTheme } from '@/theme';
 
-export interface FinanceTemplateTypePickerProps {
+export interface FinanceTypePickerProps {
   readonly category: FinanceRuleType;
   readonly onChangeCategory: (category: FinanceRuleType) => void;
 }
@@ -24,10 +24,10 @@ const TYPE_SEGMENTS: readonly TypeSegment[] = [
   { label: 'Other', value: 'savings', icon: 'more-horizontal' },
 ];
 
-export function FinanceTemplateTypePicker({
+export function FinanceTypePicker({
   category,
   onChangeCategory,
-}: FinanceTemplateTypePickerProps): ReactElement {
+}: FinanceTypePickerProps): ReactElement {
   const { theme } = useTheme();
   const styles = useStyles();
 
@@ -89,7 +89,7 @@ const useStyles = makeStyles((theme) => ({
   },
   segment: {
     flex: 1,
-    height: theme.sizes.typeSegmentHeight,
+    minHeight: theme.sizes.touchTarget,
     borderRadius: theme.radius.full,
     flexDirection: 'row',
     alignItems: 'center',
@@ -112,4 +112,3 @@ const useStyles = makeStyles((theme) => ({
     right: theme.spacing.xs,
   },
 }));
-

@@ -16,6 +16,7 @@ export const monthlyFinanceEntries = sqliteTable(
     value: real('value').notNull(),
     icon: text('icon').notNull(),
     color: text('color').notNull(),
+    paycheckSlot: integer('paycheck_slot').notNull().default(1),
     sortOrder: integer('sort_order').notNull(),
     isPaid: integer('is_paid', { mode: 'boolean' }).notNull().default(false),
   },

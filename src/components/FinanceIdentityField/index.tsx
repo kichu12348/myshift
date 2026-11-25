@@ -4,19 +4,21 @@ import { Icon, type IconName } from '@/components/Icon';
 import { Text } from '@/components/Text';
 import { makeStyles, useTheme } from '@/theme';
 
-export interface FinanceTemplateIdentityCardProps {
+export interface FinanceIdentityFieldProps {
   readonly name: string;
   readonly onChangeName: (name: string) => void;
   readonly icon: string;
+  readonly accessibilityLabel?: string;
   readonly error?: string | undefined;
 }
 
-export function FinanceTemplateIdentityCard({
+export function FinanceIdentityField({
   name,
   onChangeName,
   icon,
+  accessibilityLabel = 'Template name',
   error,
-}: FinanceTemplateIdentityCardProps): ReactElement {
+}: FinanceIdentityFieldProps): ReactElement {
   const { theme } = useTheme();
   const styles = useStyles();
 
@@ -33,7 +35,7 @@ export function FinanceTemplateIdentityCard({
           placeholderTextColor={theme.colors.textMuted}
           value={name}
           onChangeText={onChangeName}
-          accessibilityLabel="Template name"
+          accessibilityLabel={accessibilityLabel}
         />
       </View>
       {error !== undefined ? (
@@ -50,7 +52,7 @@ const useStyles = makeStyles((theme) => ({
     gap: theme.spacing.xs,
   },
   inputBox: {
-    height: theme.sizes.inputBoxHeight,
+    minHeight: theme.sizes.inputBoxHeight,
     backgroundColor: theme.colors.surfaceRaised,
     borderRadius: theme.radius.md,
     borderWidth: theme.sizes.hairline,
@@ -67,7 +69,6 @@ const useStyles = makeStyles((theme) => ({
     flex: 1,
     fontSize: theme.typography.size.body,
     color: theme.colors.text,
-    paddingVertical: 0,
+    minHeight: theme.sizes.touchTarget,
   },
 }));
-

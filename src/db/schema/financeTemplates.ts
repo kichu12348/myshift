@@ -12,6 +12,7 @@ export const financeTemplates = sqliteTable('finance_templates', {
   value: real('value').notNull(),
   icon: text('icon').notNull(),
   color: text('color').notNull(),
+  paycheckSlot: integer('paycheck_slot').notNull().default(1),
   sortOrder: integer('sort_order').notNull(),
   isActive: integer('is_active', { mode: 'boolean' }).notNull().default(true),
 });

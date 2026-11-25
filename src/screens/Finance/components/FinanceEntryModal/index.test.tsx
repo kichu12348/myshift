@@ -1,7 +1,7 @@
 import { fireEvent, screen } from '@testing-library/react-native';
 import { FinanceEntryModal } from './index';
 import { renderWithProviders } from '@/testing';
-import type { MonthlyFinanceEntry } from '@/domain';
+import type { MonthlyFinanceEntry, PaycheckWaterfall } from '@/domain';
 import { useFinanceStore } from '@/store';
 
 describe('FinanceEntryModal', () => {
@@ -21,6 +21,7 @@ describe('FinanceEntryModal', () => {
           value: 1200,
           icon: 'home',
           color: '#0EA5E9',
+          paycheckSlot: 2,
           sortOrder: 1,
           isActive: true,
         },
@@ -68,6 +69,7 @@ describe('FinanceEntryModal', () => {
       value: 70,
       icon: 'wifi',
       color: '#5B7DB1',
+      paycheckSlot: 1,
       sortOrder: 2,
       isPaid: false,
     };
@@ -114,6 +116,7 @@ describe('FinanceEntryModal', () => {
     await fireEvent.press(saveButton);
 
     expect(mockOnSave).toHaveBeenCalledWith({
+      paycheckSlot: 0,
       id: undefined,
       name: 'Federal Tax',
       category: 'tax',
@@ -137,6 +140,7 @@ describe('FinanceEntryModal', () => {
       value: 70,
       icon: 'wifi',
       color: '#5B7DB1',
+      paycheckSlot: 1,
       sortOrder: 2,
       isPaid: false,
     };
@@ -173,6 +177,7 @@ describe('FinanceEntryModal', () => {
     await fireEvent.press(saveButton);
 
     expect(mockOnSave).toHaveBeenCalledWith({
+      paycheckSlot: 1,
       id: 'entry-123',
       name: 'Internet Bill',
       category: 'expense',
@@ -203,6 +208,8 @@ describe('FinanceEntryModal', () => {
 
     const amountInput = screen.getByLabelText('Item amount');
     expect(amountInput.props.value).toBe('1200');
+    await fireEvent.press(screen.getByRole('button', { name: 'Add Allocation' }));
+    expect(mockOnSave).toHaveBeenCalledWith(expect.objectContaining({ paycheckSlot: 2 }));
   });
 
   it('performs two-step delete flow for existing items', async () => {
@@ -216,6 +223,7 @@ describe('FinanceEntryModal', () => {
       value: 50,
       icon: 'home',
       color: '#5B7DB1',
+      paycheckSlot: 1,
       sortOrder: 1,
       isPaid: false,
     };
@@ -242,5 +250,69 @@ describe('FinanceEntryModal', () => {
 
     expect(mockOnDelete).toHaveBeenCalledWith('entry-to-del');
     expect(mockOnClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('defaults tax to Every and updates Balance after against the selected paycheck slot', async () => {
+    const checks: PaycheckWaterfall[] = [
+      {
+        period: {
+          periodKey: '2026-11:p1',
+          monthKey: '2026-11',
+          paycheckIndex: 1,
+          label: 'Paycheck 1',
+          startDate: '2026-10-24',
+          endDate: '2026-11-06',
+          paydayDate: '2026-11-06',
+        },
+        effectiveGross: 1500,
+        totalTaxes: 0,
+        takeHomePay: 1500,
+        taxItems: [],
+        allocations: [],
+        unallocated: 500,
+        safeDailySpend: 35,
+      },
+      {
+        period: {
+          periodKey: '2026-11:p2',
+          monthKey: '2026-11',
+          paycheckIndex: 2,
+          label: 'Paycheck 2',
+          startDate: '2026-11-07',
+          endDate: '2026-11-20',
+          paydayDate: '2026-11-20',
+        },
+        effectiveGross: 2000,
+        totalTaxes: 0,
+        takeHomePay: 2000,
+        taxItems: [],
+        allocations: [],
+        unallocated: 1200,
+        safeDailySpend: 85,
+      },
+    ];
+
+    await renderWithProviders(
+      <FinanceEntryModal
+        visible={true}
+        checks={checks}
+        filter={1}
+        currentEffectiveGross={1500}
+        currentRemainingBalance={500}
+        onSave={mockOnSave}
+        onClose={mockOnClose}
+      />,
+    );
+
+    expect(screen.getByRole('button', { name: 'P1', selected: true })).toBeTruthy();
+    await fireEvent.changeText(screen.getByLabelText('Item amount'), '100');
+    expect(screen.getByText('$500.00 - $100.00')).toBeTruthy();
+
+    await fireEvent.press(screen.getByRole('button', { name: 'P2' }));
+    expect(screen.getByText('$1,200.00 - $100.00')).toBeTruthy();
+    expect(screen.getByText('$1,100.00')).toBeTruthy();
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Tax type' }));
+    expect(screen.getByRole('button', { name: 'Every', selected: true })).toBeTruthy();
   });
 });

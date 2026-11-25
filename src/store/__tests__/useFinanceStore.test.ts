@@ -6,6 +6,7 @@ import {
   selectPayCycleProfile,
 } from '../useFinanceStore';
 import type {
+  FinanceRepository,
   FinanceTemplate,
   MonthlyFinanceConfig,
   MonthlyFinanceEntry,
@@ -17,6 +18,10 @@ const mockGetPayCycleProfile = jest.fn<Promise<PayCycleProfile>, []>();
 const mockSavePayCycleProfile = jest.fn<Promise<void>, [profile: PayCycleProfile]>();
 const mockGetMonthlyConfig = jest.fn<Promise<MonthlyFinanceConfig | null>, [monthKey: string]>();
 const mockUpsertMonthlyConfig = jest.fn<Promise<void>, [config: MonthlyFinanceConfig]>();
+const mockReplaceMonthStructure = jest.fn<
+  Promise<void>,
+  [MonthlyFinanceConfig, readonly MonthlyFinanceEntry[]]
+>();
 const mockGetMonthlyEntries = jest.fn<Promise<MonthlyFinanceEntry[]>, [monthKey: string]>();
 const mockUpsertMonthlyEntry = jest.fn<Promise<void>, [entry: MonthlyFinanceEntry]>();
 const mockDeleteMonthlyEntry = jest.fn<Promise<void>, [id: string]>();
@@ -49,6 +54,10 @@ jest.mock('@/db', () => ({
     finance: {
       getPayCycleProfile: () => mockGetPayCycleProfile(),
       savePayCycleProfile: (profile: PayCycleProfile) => mockSavePayCycleProfile(profile),
+      replaceMonthStructure: (
+        config: MonthlyFinanceConfig,
+        entries: readonly MonthlyFinanceEntry[],
+      ) => mockReplaceMonthStructure(config, entries),
       getMonthlyConfig: (monthKey: string) => mockGetMonthlyConfig(monthKey),
       upsertMonthlyConfig: (config: MonthlyFinanceConfig) => mockUpsertMonthlyConfig(config),
       getAllConfigs: () => mockGetAllConfigs(),
@@ -68,13 +77,15 @@ jest.mock('@/db', () => ({
       deleteTemplate: (id: string) => mockDeleteTemplate(id),
       deleteAll: () => mockDeleteAll(),
       getConfiguredMonths: () => mockGetConfiguredMonths(),
-    },
+    } satisfies FinanceRepository,
   },
 }));
 
 describe('useFinanceStore', () => {
   beforeEach(() => {
-    jest.clearAllMocks();
+    jest.resetAllMocks();
+    useFinanceStore.getState().reset();
+    mockGetMonthlyConfig.mockResolvedValue(null);
     useFinanceStore.setState({
       payCycleProfile: DEFAULT_PAY_CYCLE_PROFILE,
       templates: [],
@@ -82,6 +93,151 @@ describe('useFinanceStore', () => {
       monthlyEntries: {},
       status: 'idle',
       error: null,
+    });
+  });
+
+  describe('paycheck settings and overrides', () => {
+    const month = '2026-11';
+    const key = month + ':p2';
+    const config: MonthlyFinanceConfig = {
+      monthKey: month,
+      payFrequency: 'biweekly',
+      anchorPaydayDate: '2026-11-06',
+      weeklyOvertimeThresholdHours: 35,
+      overtimeMultiplier: 2,
+      manualGrossOverride: 1000,
+      customStartDate: null,
+      customEndDate: null,
+      notes: 'Saved',
+      periodOverridesByKey: { [key]: { manualGrossOverride: 900, startDate: '2026-11-08' } },
+    };
+
+    it('loads persisted settings, preserves an explicit filter on refresh and supports clearing one field', async () => {
+      mockGetMonthlyConfig.mockResolvedValue(config);
+      mockGetMonthlyEntries.mockResolvedValue([]);
+      const actions = useFinanceStore.getState();
+      await actions.loadMonthData(month);
+      expect(useFinanceStore.getState().activePaycheckFilter).toBe(1);
+      actions.setActivePaycheckFilter('all');
+      await actions.loadMonthData(month);
+      expect(useFinanceStore.getState().activePaycheckFilter).toBe('all');
+      await Promise.all([
+        actions.setPayPeriodOverride(key, { manualGrossOverride: null }),
+        actions.setPayPeriodOverride(key, { paydayDate: '2026-11-19' }),
+      ]);
+      expect(useFinanceStore.getState().periodOverridesByKey[key]).toEqual({
+        startDate: '2026-11-08',
+        manualGrossOverride: null,
+        paydayDate: '2026-11-19',
+      });
+      expect(mockUpsertMonthlyConfig).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          notes: 'Saved',
+          periodOverridesByKey: useFinanceStore.getState().periodOverridesByKey,
+        }),
+      );
+    });
+
+    it('updates a saved month even before load and selects the first check for the new cycle', async () => {
+      mockGetMonthlyConfig.mockResolvedValue({ ...config, payFrequency: 'monthly' });
+      await useFinanceStore
+        .getState()
+        .updatePayCycleSettings(month, { payFrequency: 'semimonthly' });
+      expect(useFinanceStore.getState().monthlyConfigs[month]).toEqual({
+        ...config,
+        payFrequency: 'semimonthly',
+      });
+      expect(useFinanceStore.getState().activePaycheckFilter).toBe(1);
+    });
+
+    it('rejects invalid configs, nonexistent checks and backwards effective ranges before writing', async () => {
+      const actions = useFinanceStore.getState();
+      await expect(
+        actions.updatePayCycleSettings(month, { payFrequency: 'biweekly' }),
+      ).rejects.toThrow();
+      mockGetMonthlyConfig.mockResolvedValue(config);
+      await expect(
+        actions.updatePayCycleSettings(month, { weeklyOvertimeThresholdHours: -1 }),
+      ).rejects.toThrow();
+      await expect(
+        actions.setPayPeriodOverride(month + ':p3', { manualGrossOverride: 0 }),
+      ).rejects.toThrow();
+      await expect(actions.setPayPeriodOverride(key, { endDate: '2026-11-01' })).rejects.toThrow();
+      await expect(
+        actions.setPayPeriodOverride(key, { manualGrossOverride: NaN }),
+      ).rejects.toThrow();
+      await expect(actions.setPayPeriodOverride('invalid', {})).rejects.toThrow();
+      expect(mockUpsertMonthlyConfig).not.toHaveBeenCalled();
+    });
+
+    it('leaves state intact after write failures and permits a retry', async () => {
+      mockGetMonthlyConfig.mockResolvedValue(config);
+      const before = useFinanceStore.getState();
+      mockUpsertMonthlyConfig.mockRejectedValueOnce(new Error('write failed'));
+      await expect(before.setPayPeriodOverride(key, { manualGrossOverride: 0 })).rejects.toThrow(
+        'write failed',
+      );
+      expect(useFinanceStore.getState()).toBe(before);
+      mockUpsertMonthlyConfig.mockRejectedValueOnce(new Error('write failed'));
+      await expect(
+        before.updatePayCycleSettings(month, { overtimeMultiplier: 3 }),
+      ).rejects.toThrow();
+      expect(useFinanceStore.getState()).toBe(before);
+      await before.setPayPeriodOverride(key, { manualGrossOverride: 0 });
+      expect(useFinanceStore.getState().periodOverridesByKey[key]?.manualGrossOverride).toBe(0);
+    });
+
+    it('replaces a budget atomically, preserving cycle settings and slots and clearing manual amounts', async () => {
+      const actions = useFinanceStore.getState();
+      mockGetMonthlyConfig.mockResolvedValue(config);
+      mockGetTemplates.mockResolvedValue([]);
+      mockReplaceMonthStructure.mockRejectedValueOnce(new Error('replace failed'));
+      await expect(actions.applyDefaultTemplatesToMonth(month)).rejects.toThrow();
+      expect(useFinanceStore.getState()).toBe(actions);
+      await actions.applyDefaultTemplatesToMonth(month);
+      const active = useFinanceStore.getState();
+      expect(active.monthlyEntries[month]?.map((e) => e.paycheckSlot)).toEqual([0, 1, 2, 2, 2, 1]);
+      expect(active.monthlyConfigs[month]).toMatchObject({
+        ...config,
+        manualGrossOverride: null,
+        periodOverridesByKey: { [key]: { startDate: '2026-11-08', manualGrossOverride: null } },
+      });
+      await actions.copyStructureFromMonth(month, '2026-12');
+      const copied = useFinanceStore.getState();
+      expect(copied.monthlyEntries['2026-12']?.map((e) => e.paycheckSlot)).toEqual([
+        0, 1, 2, 2, 2, 1,
+      ]);
+      expect(copied.monthlyConfigs['2026-12']).toMatchObject({
+        payFrequency: 'biweekly',
+        anchorPaydayDate: '2026-11-06',
+        weeklyOvertimeThresholdHours: 35,
+        overtimeMultiplier: 2,
+        manualGrossOverride: null,
+      });
+      expect(copied.periodOverridesByKey['2026-12:p2']).toBeUndefined();
+    });
+
+    it('ignores a stale month load and reports a repository read failure in state', async () => {
+      let finish: (value: MonthlyFinanceConfig) => void = () => {
+        throw new Error('Missing pending load');
+      };
+      mockGetMonthlyConfig.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          }),
+      );
+      mockGetMonthlyEntries.mockResolvedValue([]);
+      const actions = useFinanceStore.getState();
+      const stale = actions.loadMonthData(month);
+      await actions.loadMonthData('2026-12');
+      finish(config);
+      await stale;
+      expect(useFinanceStore.getState().periodOverridesByKey).toEqual({});
+      expect(useFinanceStore.getState().monthlyConfigs[month]).toBeUndefined();
+      mockGetMonthlyConfig.mockRejectedValueOnce(new Error('read failed'));
+      await actions.loadMonthData(month);
+      expect(useFinanceStore.getState()).toMatchObject({ status: 'error', error: 'read failed' });
     });
   });
 
@@ -194,9 +350,7 @@ describe('useFinanceStore', () => {
     it('sets pay period dates via setPayPeriodDates', async () => {
       mockUpsertMonthlyConfig.mockResolvedValueOnce(undefined);
 
-      await useFinanceStore
-        .getState()
-        .setPayPeriodDates('2026-11', '2026-10-26', '2026-11-25');
+      await useFinanceStore.getState().setPayPeriodDates('2026-11', '2026-10-26', '2026-11-25');
 
       expect(mockUpsertMonthlyConfig).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -248,6 +402,7 @@ describe('useFinanceStore', () => {
       value: 1200,
       icon: 'home',
       color: '#F97316',
+      paycheckSlot: 1,
       sortOrder: 1,
       isPaid: false,
     };
@@ -305,6 +460,7 @@ describe('useFinanceStore', () => {
       value: 10,
       icon: 'archive',
       color: '#10B981',
+      paycheckSlot: 1,
       sortOrder: 1,
       isActive: true,
     };
@@ -337,6 +493,7 @@ describe('useFinanceStore', () => {
         value: 1500,
         icon: 'home',
         color: '#F97316',
+        paycheckSlot: 1,
         sortOrder: 1,
         isPaid: true,
       };
@@ -352,13 +509,14 @@ describe('useFinanceStore', () => {
 
       await useFinanceStore.getState().copyStructureFromMonth('2026-10', '2026-11');
 
-      expect(mockUpsertMonthlyConfig).toHaveBeenCalledWith(
+      expect(mockReplaceMonthStructure).toHaveBeenCalledWith(
         expect.objectContaining({
           monthKey: '2026-11',
           customStartDate: null,
           customEndDate: null,
           manualGrossOverride: null,
         }),
+        expect.arrayContaining([expect.objectContaining({ paycheckSlot: 1 })]),
       );
 
       const targetEntries = selectMonthlyEntries('2026-11')(useFinanceStore.getState());
@@ -378,7 +536,10 @@ describe('useFinanceStore', () => {
 
       const entries = selectMonthlyEntries('2026-11')(useFinanceStore.getState());
       expect(entries.length).toBe(6);
-      expect(mockInsertMonthlyEntries).toHaveBeenCalledWith(expect.any(Array));
+      expect(mockReplaceMonthStructure).toHaveBeenCalledWith(
+        expect.objectContaining({ monthKey: '2026-11' }),
+        entries,
+      );
 
       const months = await useFinanceStore.getState().getConfiguredMonths();
       expect(months).toEqual(['2026-11', '2026-10']);

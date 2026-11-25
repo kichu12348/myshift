@@ -5,15 +5,17 @@ import { ROOT_ROUTES } from '@/constants/routes';
 import { Button } from '@/components/Button';
 import { IconButton } from '@/components/IconButton';
 import { Text } from '@/components/Text';
+import { FinanceAmountField } from '@/components/FinanceAmountField';
+import { FinanceAppearancePicker } from '@/components/FinanceAppearancePicker';
+import { FinanceIdentityField } from '@/components/FinanceIdentityField';
+import { FinanceSegments } from '@/components/FinanceSegments';
+import { FinanceTypePicker } from '@/components/FinanceTypePicker';
+import type { PaycheckSlot } from '@/domain';
 import type { RootStackScreenProps } from '@/navigation/types';
 import { selectFinanceTemplates, useFinanceStore } from '@/store';
 import { makeStyles } from '@/theme';
-import { FinanceTemplateAmountCard } from './components/FinanceTemplateAmountCard';
-import { FinanceTemplateAppearanceCard } from './components/FinanceTemplateAppearanceCard';
 import { FinanceTemplateDeleteCard } from './components/FinanceTemplateDeleteCard';
-import { FinanceTemplateIdentityCard } from './components/FinanceTemplateIdentityCard';
 import { FinanceTemplateLivePreview } from './components/FinanceTemplateLivePreview';
-import { FinanceTemplateTypePicker } from './components/FinanceTemplateTypePicker';
 import { useFinanceTemplateEditor } from './hooks/useFinanceTemplateEditor';
 
 export function FinanceTemplateEditorScreen({
@@ -22,33 +24,10 @@ export function FinanceTemplateEditorScreen({
 }: RootStackScreenProps<typeof ROOT_ROUTES.FINANCE_TEMPLATE_EDITOR>): ReactElement {
   const insets = useSafeAreaInsets();
   const styles = useStyles();
-
   const templateId = route.params?.templateId;
   const isEditing = templateId !== undefined;
-
-  const templates = useFinanceStore(selectFinanceTemplates);
-  const existing = templates.find((t) => t.id === templateId);
-
-  const {
-    name,
-    setName,
-    category,
-    setCategory,
-    valueMode,
-    setValueMode,
-    value,
-    setValue,
-    icon,
-    setIcon,
-    color,
-    setColor,
-    errors,
-    clearError,
-    isSubmitting,
-    parsedValue,
-    handleSave,
-    handleDelete,
-  } = useFinanceTemplateEditor(existing);
+  const existing = useFinanceStore(selectFinanceTemplates).find((t) => t.id === templateId);
+  const editor = useFinanceTemplateEditor(existing);
 
   return (
     <View style={[styles.root, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
@@ -66,76 +45,77 @@ export function FinanceTemplateEditorScreen({
 
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        style={styles.keyboardContainer}
+        style={styles.flex}
       >
         <ScrollView
-          style={styles.scroll}
+          style={styles.flex}
           contentContainerStyle={styles.scrollContent}
           keyboardShouldPersistTaps="handled"
         >
           <FinanceTemplateLivePreview
-            name={name}
-            category={category}
-            valueMode={valueMode}
-            value={parsedValue}
-            icon={icon}
-            color={color}
+            name={editor.name}
+            category={editor.category}
+            valueMode={editor.valueMode}
+            value={editor.parsedValue}
+            icon={editor.icon}
+            color={editor.color}
           />
-
-          <FinanceTemplateTypePicker
-            category={category}
-            onChangeCategory={(cat) => {
-              setCategory(cat);
-              if (cat === 'tax') {
-                setValueMode('percentage');
-              }
-            }}
+          <FinanceTypePicker
+            category={editor.category}
+            onChangeCategory={editor.handleCategoryChange}
           />
-
-          <FinanceTemplateIdentityCard
-            name={name}
+          {editor.showPaycheckPicker && (
+            <FinanceSegments<PaycheckSlot>
+              label="Default Paycheck"
+              showLabel
+              value={editor.paycheckSlot}
+              onChange={editor.setPaycheckSlot}
+              options={[
+                { value: 0, label: 'Every' },
+                { value: 1, label: 'Paycheck 1' },
+                { value: 2, label: 'Paycheck 2' },
+                ...(editor.paycheckSlot === 3
+                  ? [{ value: 3 as const, label: 'Paycheck 3' }]
+                  : []),
+              ]}
+            />
+          )}
+          <FinanceIdentityField
+            name={editor.name}
             onChangeName={(val) => {
-              setName(val);
-              if (errors.name) {
-                clearError('name');
-              }
+              editor.setName(val);
+              if (editor.errors.name) editor.clearError('name');
             }}
-            icon={icon}
-            error={errors.name}
+            icon={editor.icon}
+            error={editor.errors.name}
           />
-
-          <FinanceTemplateAmountCard
-            valueMode={valueMode}
-            onChangeValueMode={setValueMode}
-            value={value}
+          <FinanceAmountField
+            valueMode={editor.valueMode}
+            onChangeValueMode={editor.setValueMode}
+            value={editor.value}
             onChangeValue={(val) => {
-              setValue(val);
-              if (errors.amount) {
-                clearError('amount');
-              }
+              editor.setValue(val);
+              if (editor.errors.amount) editor.clearError('amount');
             }}
-            error={errors.amount}
+            error={editor.errors.amount}
           />
-
-          <FinanceTemplateAppearanceCard
-            color={color}
-            onChangeColor={setColor}
-            icon={icon}
-            onChangeIcon={setIcon}
+          <FinanceAppearancePicker
+            color={editor.color}
+            onChangeColor={editor.setColor}
+            icon={editor.icon}
+            onChangeIcon={editor.setIcon}
           />
-
           <View style={styles.actionsContainer}>
             <Button
               label={isEditing ? 'Save Template' : 'Create Template'}
               variant="primary"
-              disabled={isSubmitting}
-              onPress={() => void handleSave(() => navigation.goBack())}
+              disabled={editor.isSubmitting}
+              onPress={() => void editor.handleSave(() => navigation.goBack())}
             />
-
             {isEditing ? (
               <FinanceTemplateDeleteCard
-                onDelete={() => void handleDelete(() => navigation.goBack())}
-                isDeleting={isSubmitting}
+                onDelete={() => void editor.handleDelete(() => navigation.goBack())}
+                isDeleting={editor.isSubmitting}
               />
             ) : null}
           </View>
@@ -148,10 +128,7 @@ export function FinanceTemplateEditorScreen({
 export default FinanceTemplateEditorScreen;
 
 const useStyles = makeStyles((theme) => ({
-  root: {
-    flex: 1,
-    backgroundColor: theme.colors.background,
-  },
+  root: { flex: 1, backgroundColor: theme.colors.background },
   topBar: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -161,21 +138,8 @@ const useStyles = makeStyles((theme) => ({
     borderBottomWidth: theme.sizes.hairline,
     borderColor: theme.colors.border,
   },
-  topBarSpacer: {
-    width: theme.sizes.touchTarget,
-  },
-  keyboardContainer: {
-    flex: 1,
-  },
-  scroll: {
-    flex: 1,
-  },
-  scrollContent: {
-    padding: theme.spacing.md,
-    gap: theme.spacing.lg,
-  },
-  actionsContainer: {
-    marginTop: theme.spacing.xs,
-    gap: theme.spacing.md,
-  },
+  topBarSpacer: { width: theme.sizes.touchTarget },
+  flex: { flex: 1 },
+  scrollContent: { padding: theme.spacing.md, gap: theme.spacing.lg },
+  actionsContainer: { marginTop: theme.spacing.xs, gap: theme.spacing.md },
 }));

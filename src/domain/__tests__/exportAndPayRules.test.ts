@@ -455,6 +455,7 @@ describe('createBackupPayload and parseBackupPayload', () => {
       value: 1200,
       icon: 'home',
       color: '#0EA5E9',
+      paycheckSlot: 1,
       sortOrder: 1,
       isActive: true,
     };
@@ -467,6 +468,11 @@ describe('createBackupPayload and parseBackupPayload', () => {
       periodEndDate: '2026-11-25',
       manualGrossOverride: 3500,
       notes: 'November budget',
+      payFrequency: 'biweekly',
+      anchorPaydayDate: '2026-11-06',
+      overtimeMultiplier: 2,
+      weeklyOvertimeThresholdHours: 36,
+      periodOverridesByKey: { '2026-11:p2': { paydayDate: '2026-11-21', manualGrossOverride: 0 } },
     };
 
     const sampleFinanceEntry: MonthlyFinanceEntry = {
@@ -479,6 +485,7 @@ describe('createBackupPayload and parseBackupPayload', () => {
       value: 1200,
       icon: 'home',
       color: '#0EA5E9',
+      paycheckSlot: 1,
       sortOrder: 1,
       isPaid: true,
     };
@@ -499,6 +506,36 @@ describe('createBackupPayload and parseBackupPayload', () => {
       expect(parsed.financeTemplates).toEqual([sampleFinanceTemplate]);
       expect(parsed.monthlyConfigs).toEqual([sampleFinanceConfig]);
       expect(parsed.monthlyEntries).toEqual([sampleFinanceEntry]);
+    });
+
+    it('restores legacy slots and rejects corrupt paycheck settings', () => {
+      const legacy = {
+        ...validBackupData,
+        version: 1,
+        monthlyEntries: [{ ...sampleFinanceEntry, paycheckSlot: undefined }],
+        financeTemplates: [{ ...sampleFinanceTemplate, paycheckSlot: undefined }],
+      };
+      const backup = parseBackupPayload(JSON.stringify(legacy));
+      expect(backup.monthlyEntries?.[0]?.paycheckSlot).toBe(1);
+      expect(backup.financeTemplates?.[0]?.paycheckSlot).toBe(1);
+      expect(() =>
+        parseBackupPayload(
+          JSON.stringify({
+            ...legacy,
+            monthlyEntries: [{ ...sampleFinanceEntry, paycheckSlot: 4 }],
+          }),
+        ),
+      ).toThrow('monthlyEntries');
+      expect(() =>
+        parseBackupPayload(
+          JSON.stringify({
+            ...legacy,
+            monthlyConfigs: [
+              { ...sampleFinanceConfig, periodOverridesByKey: { '2026-12:p1': {} } },
+            ],
+          }),
+        ),
+      ).toThrow('monthlyConfigs');
     });
 
     it('rejects malformed payCycleProfile', () => {

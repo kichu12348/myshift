@@ -1,109 +1,41 @@
-import { useState, type ReactElement } from 'react';
+import type { ReactElement } from 'react';
 import { Pressable, View } from 'react-native';
-import { Icon } from '@/components/Icon';
-import { Text } from '@/components/Text';
+import { Icon, Text } from '@/components';
 import { daysBetween, isLocalDate, parseLocalDate } from '@/domain';
+import { MONTH_NAMES } from '@/constants';
 import { useToday } from '@/hooks';
 import { makeStyles } from '@/theme';
 import { formatCurrency, formatMonthDayRange } from '@/utils';
-import { GrossAndCutoffModal } from '../GrossAndCutoffModal';
-
-const SHORT_MONTHS: readonly string[] = [
-  'Jan',
-  'Feb',
-  'Mar',
-  'Apr',
-  'May',
-  'Jun',
-  'Jul',
-  'Aug',
-  'Sep',
-  'Oct',
-  'Nov',
-  'Dec',
-];
 
 export interface GrossPayHeroCardProps {
-  readonly dailyAllowance: number;
-  readonly paydayDayOfMonth: number;
-  readonly effectiveGrossPay?: number | undefined;
-  readonly autoGrossPay?: number | undefined;
-  readonly isManualGrossOverride?: boolean | undefined;
-  readonly workingShiftCount?: number | undefined;
-  readonly totalNetMinutes?: number | undefined;
-  readonly baseHourlyRate?: number | null | undefined;
-  readonly netTakeHomePay?: number | undefined;
-  readonly totalTaxes?: number | undefined;
-  readonly finalRemainingBalance?: number | undefined;
-  readonly effectiveStartDate?: string | undefined;
-  readonly effectiveEndDate?: string | undefined;
-  readonly onSaveGrossOverride?: ((amount: number | null) => void) | undefined;
-  readonly onSyncFromShifts?: (() => void) | undefined;
-  readonly onSavePaydayCutoff?: ((day: number) => void) | undefined;
-  readonly onUpdateBaseHourlyRate?: ((rate: number) => void) | undefined;
-  readonly onNavigateTemplates?: (() => void) | undefined;
-  readonly onOpenCutoffModal?: (() => void) | undefined;
+  dailyAllowance: number;
+  paydayDayOfMonth?: number;
+  effectiveStartDate: string;
+  effectiveEndDate: string;
+  paydayDate?: string;
+  onOpenCutoffModal: () => void;
 }
-
 export function GrossPayHeroCard({
   dailyAllowance,
-  paydayDayOfMonth,
-  effectiveGrossPay = 0,
-  autoGrossPay = 0,
-  isManualGrossOverride = false,
-  workingShiftCount = 0,
-  totalNetMinutes = 0,
-  baseHourlyRate,
   effectiveStartDate,
   effectiveEndDate,
-  onSaveGrossOverride,
-  onSavePaydayCutoff,
-  onUpdateBaseHourlyRate,
+  paydayDate = effectiveEndDate,
   onOpenCutoffModal,
 }: GrossPayHeroCardProps): ReactElement {
-  const styles = useStyles();
-  const today = useToday();
-  const [internalModalOpen, setInternalModalOpen] = useState<boolean>(false);
-
+  const styles = useStyles(),
+    today = useToday();
   const formattedSafeDailySpend = formatCurrency(dailyAllowance);
-
-  // Compute days to payday & formatted payday short label
-  let daysToPayday = 0;
-  let formattedPaydayShort = `Day ${paydayDayOfMonth}`;
-  let activeDateRange = '';
-
-  if (effectiveEndDate !== undefined && isLocalDate(effectiveEndDate)) {
-    try {
-      const parsedEnd = parseLocalDate(effectiveEndDate);
-      const monthShort = SHORT_MONTHS[parsedEnd.month - 1] ?? '';
-      formattedPaydayShort = `${monthShort} ${parsedEnd.day}`;
-      daysToPayday = Math.max(0, daysBetween(today, effectiveEndDate));
-    } catch {
-      daysToPayday = 0;
-    }
-  }
-
-  if (
-    effectiveStartDate !== undefined &&
-    effectiveEndDate !== undefined &&
-    isLocalDate(effectiveStartDate) &&
-    isLocalDate(effectiveEndDate)
-  ) {
-    try {
-      activeDateRange = formatMonthDayRange(effectiveStartDate, effectiveEndDate);
-    } catch {
-      activeDateRange = '';
-    }
-  }
-
-  const handleOpenModal = (): void => {
-    if (onOpenCutoffModal !== undefined) {
-      onOpenCutoffModal();
-    } else {
-      setInternalModalOpen(true);
-    }
-  };
-
+  const payday = isLocalDate(paydayDate) ? paydayDate : today;
+  const parsed = parseLocalDate(payday);
+  const formattedPaydayShort = (MONTH_NAMES[parsed.month - 1] ?? '').slice(0, 3) + ' ' + parsed.day;
+  const daysToPayday = Math.max(0, daysBetween(today, payday));
+  const start = isLocalDate(effectiveStartDate) ? effectiveStartDate : today;
+  const end = isLocalDate(effectiveEndDate) ? effectiveEndDate : today;
+  const activeDateRange = formatMonthDayRange(start, end);
+  const progress = Math.max(
+    0,
+    Math.min(1, daysBetween(start, today) / Math.max(1, daysBetween(start, payday))),
+  );
   return (
     <View style={styles.card}>
       {/* 2-Column Interior */}
@@ -133,7 +65,7 @@ export function GrossPayHeroCard({
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`Change payday cutoff, current Payday: ${formattedPaydayShort}`}
-          onPress={handleOpenModal}
+          onPress={onOpenCutoffModal}
           style={({ pressed }) => [styles.rightColumn, pressed && styles.pressed]}
           hitSlop={styles.hitSlop}
         >
@@ -153,29 +85,27 @@ export function GrossPayHeroCard({
           ) : null}
         </Pressable>
       </View>
-      {onOpenCutoffModal === undefined && onSaveGrossOverride !== undefined ? (
-        <GrossAndCutoffModal
-          visible={internalModalOpen}
-          autoGrossPay={autoGrossPay}
-          isManualGrossOverride={isManualGrossOverride}
-          currentGrossPay={effectiveGrossPay}
-          paydayDayOfMonth={paydayDayOfMonth}
-          workingShiftCount={workingShiftCount}
-          totalNetMinutes={totalNetMinutes}
-          baseHourlyRate={baseHourlyRate}
-          onSaveGrossOverride={onSaveGrossOverride}
-          onSavePaydayCutoff={onSavePaydayCutoff ?? (() => undefined)}
-          onUpdateBaseHourlyRate={onUpdateBaseHourlyRate}
-          onClose={() => setInternalModalOpen(false)}
-        />
-      ) : null}
+      <View
+        style={styles.track}
+        accessibilityRole="progressbar"
+        accessibilityLabel="Pay period progress"
+        accessibilityValue={{ min: 0, max: 100, now: Math.round(progress * 100) }}
+      >
+        <View style={[styles.fill, { width: `${progress * 100}%` }]} />
+      </View>
     </View>
   );
 }
-
 export { GrossPayHeroCard as SafeToSpendHeroCard };
 
 const useStyles = makeStyles((theme) => ({
+  track: {
+    height: theme.sizes.heroProgressBarHeight,
+    borderRadius: theme.radius.full,
+    backgroundColor: theme.colors.border,
+    overflow: 'hidden',
+  },
+  fill: { height: '100%', backgroundColor: theme.colors.primary },
   card: {
     backgroundColor: theme.colors.surfaceRaised,
     borderRadius: theme.radius.lg,
@@ -208,6 +138,8 @@ const useStyles = makeStyles((theme) => ({
     marginHorizontal: theme.spacing.md,
   },
   rightColumn: {
+    minHeight: theme.sizes.touchTarget,
+    flexShrink: 1,
     justifyContent: 'center',
     gap: theme.spacing.xs,
   },

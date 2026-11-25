@@ -1,142 +1,118 @@
 import type { ReactElement } from 'react';
-import { Pressable, View } from 'react-native';
-import { Text } from '@/components/Text';
-import type { LocalDate } from '@/domain';
+import { View } from 'react-native';
+import { Text, TextButton } from '@/components';
+import {
+  generatePayPeriodsForMonth,
+  type PayFrequency,
+  type PayPeriodOverride,
+  type PayPeriodWindow,
+} from '@/domain';
 import { makeStyles } from '@/theme';
-import { formatDateWithMonthShort } from '@/utils';
 import { PayPeriodDateRow } from './components/PayPeriodDateRow';
-
-export interface PayPeriodDatesCardProps {
-  readonly startDate: string;
-  readonly endDate: string;
-  readonly onChangeStartDate?: ((date: string) => void) | undefined;
-  readonly onChangeEndDate?: ((date: string) => void) | undefined;
-  readonly onSelectPreset: (preset: 'full' | '25th' | '20th') => void;
-  readonly onOpenDatePicker: (target: 'start' | 'end') => void;
+interface Props {
+  period: PayPeriodWindow;
+  frequency: PayFrequency;
+  anchor: string;
+  onAnchor: (d: string) => void;
+  onChange: (p: PayPeriodOverride) => void;
+  custom: boolean;
 }
-
 export function PayPeriodDatesCard({
-  startDate,
-  endDate,
-  onSelectPreset,
-  onOpenDatePicker,
-}: PayPeriodDatesCardProps): ReactElement {
+  period,
+  frequency,
+  anchor,
+  onAnchor,
+  onChange,
+  custom,
+}: Props): ReactElement {
   const styles = useStyles();
-
-  const formattedStart = formatDateWithMonthShort(startDate as LocalDate);
-  const formattedEnd = formatDateWithMonthShort(endDate as LocalDate);
-
+  const preset = (cutoff: number): void => {
+    const [p] = generatePayPeriodsForMonth(period.monthKey, 'monthly', '', cutoff);
+    if (p) onChange({ startDate: p.startDate, endDate: p.endDate, paydayDate: p.paydayDate });
+  };
   return (
-    <View style={styles.container}>
+    <View style={styles.section}>
       <Text variant="bodySmall" weight="semibold">
         PAY PERIOD DATES
       </Text>
-      <Text variant="caption" tone="muted">
-        Define start date and payday end date for shift earnings.
-      </Text>
-
-      {/* Quick Preset Pills */}
-      <View style={styles.presetsRow}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Full calendar month preset"
-          onPress={() => onSelectPreset('full')}
-          style={({ pressed }) => [styles.presetPill, pressed && styles.pressed]}
-          hitSlop={styles.hitSlop}
-        >
-          <Text variant="caption" weight="semibold" tone="muted">
-            Full Month
-          </Text>
-        </Pressable>
-
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="25th to 25th preset"
-          onPress={() => onSelectPreset('25th')}
-          style={({ pressed }) => [styles.presetPill, pressed && styles.pressed]}
-          hitSlop={styles.hitSlop}
-        >
-          <Text variant="caption" weight="semibold" tone="muted">
-            25th to 25th
-          </Text>
-        </Pressable>
-
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="20th to 20th preset"
-          onPress={() => onSelectPreset('20th')}
-          style={({ pressed }) => [styles.presetPill, pressed && styles.pressed]}
-          hitSlop={styles.hitSlop}
-        >
-          <Text variant="caption" weight="semibold" tone="muted">
-            20th to 20th
-          </Text>
-        </Pressable>
-      </View>
-
-      {/* Dates Card */}
+      {frequency === 'monthly' && (
+        <View style={styles.presets}>
+          {[
+            { day: 31, label: 'Full Month', name: 'Full calendar month preset' },
+            { day: 25, label: '25th to 25th', name: '25th to 25th preset' },
+            { day: 20, label: '20th to 20th', name: '20th to 20th preset' },
+          ].map((p) => (
+            <View key={p.day} style={styles.pill}>
+              <TextButton
+                label={p.label}
+                tone="muted"
+                accessibilityLabel={p.name}
+                onPress={() => preset(p.day)}
+              />
+            </View>
+          ))}
+        </View>
+      )}
       <View style={styles.card}>
+        {frequency === 'biweekly' && (
+          <>
+            <PayPeriodDateRow label="Anchor Payday" date={anchor} onChange={onAnchor} />
+            <Text variant="caption" tone="muted" style={styles.caption}>
+              14-day cycles step automatically from this payday
+            </Text>
+          </>
+        )}
         <PayPeriodDateRow
           label="Start Date"
-          dateFormatted={formattedStart}
-          onOpenPicker={() => onOpenDatePicker('start')}
-          testPillLabel={`Select start date ${formattedStart}`}
+          date={period.startDate}
+          onChange={(d) =>
+            onChange({ startDate: d, ...(d > period.endDate ? { endDate: d } : {}) })
+          }
         />
-
         <View style={styles.divider} />
-
         <PayPeriodDateRow
-          label="End Date (Payday)"
-          dateFormatted={formattedEnd}
-          onOpenPicker={() => onOpenDatePicker('end')}
-          testPillLabel={`Select end date ${formattedEnd}`}
+          label="End Date"
+          date={period.endDate}
+          onChange={(d) =>
+            onChange({ endDate: d, ...(d < period.startDate ? { startDate: d } : {}) })
+          }
+        />
+        <View style={styles.divider} />
+        <PayPeriodDateRow
+          label="Payday Date"
+          date={period.paydayDate}
+          onChange={(d) => onChange({ paydayDate: d })}
         />
       </View>
+      {custom && (
+        <TextButton
+          label="Reset dates"
+          onPress={() => onChange({ startDate: null, endDate: null, paydayDate: null })}
+        />
+      )}
     </View>
   );
 }
-
 const useStyles = makeStyles((theme) => ({
-  container: {
-    gap: theme.spacing.xs,
-  },
-  presetsRow: {
-    flexDirection: 'row',
-    gap: theme.spacing.xs,
-    marginTop: theme.spacing.xs,
-  },
-  presetPill: {
+  section: { gap: theme.spacing.xs },
+  presets: { flexDirection: 'row', gap: theme.spacing.xs },
+  pill: {
     flex: 1,
-    paddingVertical: theme.spacing.xs,
-    paddingHorizontal: theme.spacing.xs,
     borderRadius: theme.radius.full,
     backgroundColor: theme.colors.surfaceRaised,
     borderWidth: theme.sizes.hairline,
     borderColor: theme.colors.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-    minHeight: theme.sizes.segmentedControlHeight,
   },
   card: {
     backgroundColor: theme.colors.surface,
     borderRadius: theme.radius.lg,
     borderWidth: theme.sizes.hairline,
     borderColor: theme.colors.border,
-    overflow: 'hidden',
-    marginTop: theme.spacing.xs,
   },
   divider: {
     height: theme.sizes.hairline,
-    backgroundColor: theme.colors.border,
     marginHorizontal: theme.spacing.md,
+    backgroundColor: theme.colors.border,
   },
-  pressed: {
-    opacity: 0.7,
-  },
-  hitSlop: {
-    top: theme.spacing.xs,
-    bottom: theme.spacing.xs,
-    left: theme.spacing.xs,
-    right: theme.spacing.xs,
-  },
+  caption: { paddingHorizontal: theme.spacing.md, paddingBottom: theme.spacing.sm },
 }));

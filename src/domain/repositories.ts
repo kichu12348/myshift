@@ -91,6 +91,7 @@ export interface FinanceRepository {
   savePayCycleProfile(profile: PayCycleProfile): Promise<void>;
   getMonthlyConfig(monthKey: string): Promise<MonthlyFinanceConfig | null>;
   upsertMonthlyConfig(config: MonthlyFinanceConfig): Promise<void>;
+  replaceMonthStructure(config: MonthlyFinanceConfig, entries: readonly MonthlyFinanceEntry[]): Promise<void>;
   getAllConfigs(): Promise<MonthlyFinanceConfig[]>;
   getMonthlyEntries(monthKey: string): Promise<MonthlyFinanceEntry[]>;
   getAllEntries(): Promise<MonthlyFinanceEntry[]>;

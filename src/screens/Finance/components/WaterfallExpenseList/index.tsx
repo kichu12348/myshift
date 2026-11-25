@@ -1,64 +1,33 @@
 import type { ReactElement } from 'react';
 import { Pressable, View } from 'react-native';
-import { Icon, type IconName } from '@/components/Icon';
+import { Icon } from '@/components/Icon';
 import { Text } from '@/components/Text';
-import { isShiftIconName } from '@/constants/shiftIcons';
-import type { MonthlyFinanceEntry, WaterfallItem } from '@/domain';
-import { haptics } from '@/services';
-import { makeStyles, resolveShiftColor, SHIFT_PILL_FILL_ALPHA, useTheme } from '@/theme';
+import { AllocationRow } from '../AllocationRow';
+import type { MonthlyFinanceEntry, WaterfallItem, PaycheckIndex } from '@/domain';
+
+import { makeStyles } from '@/theme';
 import { formatCurrency } from '../../types';
 
 export interface WaterfallExpenseListProps {
-  readonly items: ReadonlyArray<WaterfallItem>;
+  readonly showSlots?: boolean;
+  readonly items: ReadonlyArray<WaterfallItem & { paycheckIndex?: PaycheckIndex }>;
   readonly unallocated: number;
   readonly onTogglePaid?: ((id: string) => void) | undefined;
   readonly onAddItem?: (() => void) | undefined;
   readonly onCopyStructure?: (() => void) | undefined;
-  readonly onPressItem?: ((item: MonthlyFinanceEntry) => void) | undefined;
-}
-
-function resolveItemIcon(iconName: string): IconName {
-  if (isShiftIconName(iconName)) {
-    return iconName;
-  }
-  if (
-    iconName === 'percent' ||
-    iconName === 'home' ||
-    iconName === 'tag' ||
-    iconName === 'zap' ||
-    iconName === 'credit-card' ||
-    iconName === 'shopping-bag' ||
-    iconName === 'gift' ||
-    iconName === 'send' ||
-    iconName === 'heart' ||
-    iconName === 'shield' ||
-    iconName === 'briefcase' ||
-    iconName === 'wifi' ||
-    iconName === 'more-horizontal' ||
-    iconName === 'coffee' ||
-    iconName === 'truck' ||
-    iconName === 'layers'
-  ) {
-    return iconName;
-  }
-  return 'credit-card';
+  readonly onPressItem?: ((item: MonthlyFinanceEntry, index?: PaycheckIndex) => void) | undefined;
 }
 
 export function WaterfallExpenseList({
   items,
+  showSlots = false,
   unallocated,
   onTogglePaid,
   onAddItem,
   onCopyStructure,
   onPressItem,
 }: WaterfallExpenseListProps): ReactElement {
-  const { theme } = useTheme();
   const styles = useStyles();
-
-  const handleToggle = (id: string): void => {
-    haptics.selection();
-    onTogglePaid?.(id);
-  };
 
   const formattedUnallocated = formatCurrency(unallocated);
   const isOverdrawn = unallocated < 0;
@@ -117,71 +86,15 @@ export function WaterfallExpenseList({
       ) : (
         <View style={styles.allocationsCard}>
           {items.map((step, index) => {
-            const { entry } = step;
-            const iconName = resolveItemIcon(entry.icon);
-            const formattedAmount = formatCurrency(step.computedAmount);
-            const formattedBalanceAfter = formatCurrency(step.balanceAfter);
-            const resolvedColor = resolveShiftColor(entry.color, theme.mode);
-
-            const isRemittance = entry.category === 'remittance';
-            const checkboxLabel = isRemittance
-              ? entry.isPaid
-                ? 'Sent'
-                : 'Mark Sent'
-              : entry.isPaid
-                ? 'Paid'
-                : 'Mark Paid';
-
             return (
-              <View key={entry.id}>
-                {index > 0 ? <View style={styles.divider} /> : null}
-                <View style={styles.itemRow}>
-                  {/* Left: Standalone Icon (tappable to mark paid) */}
-                  <Pressable
-                    accessibilityRole="checkbox"
-                    accessibilityState={{ checked: entry.isPaid }}
-                    accessibilityLabel={checkboxLabel}
-                    disabled={onTogglePaid === undefined}
-                    onPress={() => handleToggle(entry.id)}
-                    style={({ pressed }) => [
-                      styles.iconPressable,
-                      {
-                        backgroundColor: `${resolvedColor}${SHIFT_PILL_FILL_ALPHA}`,
-                      },
-                      pressed && styles.pressed,
-                    ]}
-                    hitSlop={styles.hitSlop}
-                  >
-                    <Icon name={iconName} size={20} color={resolvedColor} />
-                  </Pressable>
-
-                  {/* Center & Right: Tappable to edit entry */}
-                  <Pressable
-                    style={styles.contentPressable}
-                    disabled={onPressItem === undefined}
-                    accessibilityRole={onPressItem !== undefined ? 'button' : undefined}
-                    accessibilityLabel={`${entry.name}, minus ${formattedAmount}`}
-                    onPress={() => onPressItem?.(entry)}
-                  >
-                    <View style={styles.centerStack}>
-                      <Text variant="body" weight="semibold" numberOfLines={1}>
-                        {entry.name}
-                      </Text>
-                      <Text variant="caption" tone="muted" tabularNums numberOfLines={1}>
-                        {entry.valueMode === 'percentage'
-                          ? `${entry.value}% of gross`
-                          : `Fixed · ${formattedBalanceAfter} left`}
-                      </Text>
-                    </View>
-
-                    <View style={styles.rightGroup}>
-                      <Text variant="body" weight="semibold" tabularNums>
-                        {`-${formattedAmount}`}
-                      </Text>
-                      <Icon name="chevron-right" size={16} tone="muted" />
-                    </View>
-                  </Pressable>
-                </View>
+              <View key={step.entry.id + ':' + (step.paycheckIndex ?? 1)}>
+                {index > 0 && <View style={styles.divider} />}
+                <AllocationRow
+                  step={step}
+                  showSlots={showSlots}
+                  onTogglePaid={onTogglePaid}
+                  onPressItem={onPressItem}
+                />
               </View>
             );
           })}
@@ -214,24 +127,16 @@ export function WaterfallExpenseList({
 }
 
 const useStyles = makeStyles((theme) => ({
-  container: {
-    gap: theme.spacing.md,
-  },
+  container: { gap: theme.spacing.md },
   sectionHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  headerTitles: {
-    gap: theme.spacing.xs,
-    flex: 1,
-  },
-  headerRightActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.xs,
-  },
+  headerTitles: { gap: theme.spacing.xs, flex: 1 },
+  headerRightActions: { flexDirection: 'row', alignItems: 'center', gap: theme.spacing.xs },
   copyButton: {
+    minHeight: theme.sizes.touchTarget,
     borderRadius: theme.radius.md,
     paddingVertical: theme.spacing.sm,
     paddingHorizontal: theme.spacing.md,
@@ -242,6 +147,7 @@ const useStyles = makeStyles((theme) => ({
     justifyContent: 'center',
   },
   addPill: {
+    minHeight: theme.sizes.touchTarget,
     backgroundColor: theme.colors.surfaceRaised,
     borderRadius: theme.radius.md,
     borderWidth: theme.sizes.hairline,
@@ -259,36 +165,6 @@ const useStyles = makeStyles((theme) => ({
     borderColor: theme.colors.border,
     overflow: 'hidden',
   },
-  itemRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.md,
-    gap: theme.spacing.md,
-    minHeight: theme.sizes.touchTarget,
-  },
-  iconPressable: {
-    justifyContent: 'center',
-    alignItems: 'center',
-    width: theme.sizes.iconBadge,
-    height: theme.sizes.iconBadge,
-    borderRadius: theme.radius.md,
-  },
-  contentPressable: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  centerStack: {
-    flex: 1,
-    gap: theme.spacing.xs,
-  },
-  rightGroup: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.xs,
-  },
   divider: {
     height: theme.sizes.hairline,
     backgroundColor: theme.colors.border,
@@ -305,13 +181,8 @@ const useStyles = makeStyles((theme) => ({
     alignItems: 'center',
     gap: theme.spacing.md,
   },
-  unallocatedCenter: {
-    flex: 1,
-    gap: theme.spacing.xs,
-  },
-  unallocatedSuccess: {
-    color: theme.colors.success,
-  },
+  unallocatedCenter: { flex: 1, gap: theme.spacing.xs },
+  unallocatedSuccess: { color: theme.colors.success },
   emptyCard: {
     backgroundColor: theme.colors.surface,
     borderRadius: theme.radius.lg,
@@ -322,9 +193,7 @@ const useStyles = makeStyles((theme) => ({
     justifyContent: 'center',
     gap: theme.spacing.sm,
   },
-  pressed: {
-    opacity: 0.7,
-  },
+  pressed: { opacity: 0.7 },
   hitSlop: {
     top: theme.spacing.sm,
     bottom: theme.spacing.sm,

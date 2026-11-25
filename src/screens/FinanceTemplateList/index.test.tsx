@@ -70,6 +70,7 @@ const mockTaxTemplate: FinanceTemplate = {
   value: 20,
   icon: 'percent',
   color: '#EF4444',
+  paycheckSlot: 1,
   sortOrder: 1,
   isActive: true,
 };
@@ -82,6 +83,7 @@ const mockExpenseTemplate: FinanceTemplate = {
   value: 1200,
   icon: 'home',
   color: '#5B7DB1',
+  paycheckSlot: 1,
   sortOrder: 2,
   isActive: true,
 };

@@ -1,6 +1,12 @@
-import { asc, desc, eq } from 'drizzle-orm';
+import { asc, eq, getTableColumns, sql } from 'drizzle-orm';
 import {
   DEFAULT_APP_SETTINGS,
+  DEFAULT_PAY_CYCLE_SETTINGS,
+  isPayFrequency,
+  isValidPayCycleSettings,
+  isPeriodOverrideMap,
+  isPaycheckSlot,
+  isLocalDate,
   DEFAULT_PAY_CYCLE_PROFILE,
   isFinanceRuleType,
   isFinanceValueMode,
@@ -25,6 +31,12 @@ type FinanceTemplateRow = typeof financeTemplates.$inferSelect;
 type MonthlyFinanceConfigRow = typeof monthlyFinanceConfigs.$inferSelect;
 type MonthlyFinanceEntryRow = typeof monthlyFinanceEntries.$inferSelect;
 type SettingsRow = typeof settings.$inferSelect;
+
+// Decode JSON here so malformed records retain their table and row context.
+const configColumns = {
+  ...getTableColumns(monthlyFinanceConfigs),
+  periodOverridesByKey: sql<string>`${monthlyFinanceConfigs.periodOverridesByKey}`,
+};
 
 const SETTINGS_ROW_ID = 1;
 
@@ -87,7 +99,10 @@ export function mapRowToFinanceTemplate(row: FinanceTemplateRow): FinanceTemplat
     );
   }
 
+  if (!isPaycheckSlot(row.paycheckSlot))
+    throw new DataIntegrityError(table, rowId, 'Invalid paycheck slot');
   return {
+    paycheckSlot: row.paycheckSlot,
     id: row.id,
     name: row.name,
     category: row.category,
@@ -100,11 +115,38 @@ export function mapRowToFinanceTemplate(row: FinanceTemplateRow): FinanceTemplat
   };
 }
 
-export function mapRowToMonthlyFinanceConfig(row: MonthlyFinanceConfigRow): MonthlyFinanceConfig {
+export function mapRowToMonthlyFinanceConfig(
+  row: Omit<MonthlyFinanceConfigRow, 'periodOverridesByKey'> & {
+    periodOverridesByKey: unknown;
+  },
+): MonthlyFinanceConfig {
   const table = 'monthly_finance_configs';
   const rowId = row.monthKey;
 
+  if (
+    !isLocalDate(row.monthKey + '-01') ||
+    !isPayFrequency(row.payFrequency) ||
+    !isValidPayCycleSettings(row)
+  ) {
+    throw new DataIntegrityError(table, rowId, 'Invalid monthly pay cycle settings');
+  }
+  let overrides: unknown = row.periodOverridesByKey;
+  if (typeof overrides === 'string') {
+    try {
+      overrides = JSON.parse(overrides);
+    } catch (error: unknown) {
+      throw new DataIntegrityError(table, rowId, 'Invalid pay period JSON: ' + String(error));
+    }
+  }
+  if (!isPeriodOverrideMap(overrides, row.monthKey)) {
+    throw new DataIntegrityError(table, rowId, 'Invalid pay period overrides');
+  }
   return {
+    payFrequency: row.payFrequency,
+    anchorPaydayDate: row.anchorPaydayDate,
+    overtimeMultiplier: row.overtimeMultiplier,
+    weeklyOvertimeThresholdHours: row.weeklyOvertimeThresholdHours,
+    periodOverridesByKey: overrides,
     monthKey: row.monthKey,
     customStartDate: validateNullableLocalDate(row.customStartDate, table, rowId),
     customEndDate: validateNullableLocalDate(row.customEndDate, table, rowId),
@@ -135,7 +177,10 @@ export function mapRowToMonthlyFinanceEntry(row: MonthlyFinanceEntryRow): Monthl
     );
   }
 
+  if (!isPaycheckSlot(row.paycheckSlot))
+    throw new DataIntegrityError(table, rowId, 'Invalid paycheck slot');
   return {
+    paycheckSlot: row.paycheckSlot,
     id: row.id,
     monthKey: row.monthKey,
     templateId: row.templateId,
@@ -147,6 +192,16 @@ export function mapRowToMonthlyFinanceEntry(row: MonthlyFinanceEntryRow): Monthl
     color: validateHexColor(row.color, table, rowId),
     sortOrder: row.sortOrder,
     isPaid: row.isPaid,
+  };
+}
+
+function configRow(config: MonthlyFinanceConfig): MonthlyFinanceConfigRow {
+  return {
+    ...DEFAULT_PAY_CYCLE_SETTINGS,
+    ...config,
+    periodStartDate: config.periodStartDate ?? config.customStartDate,
+    periodEndDate: config.periodEndDate ?? config.customEndDate,
+    periodOverridesByKey: config.periodOverridesByKey ?? {},
   };
 }
 
@@ -206,7 +261,7 @@ export function createFinanceRepository(db: AppDatabase): FinanceRepository {
 
     async getMonthlyConfig(monthKey: string): Promise<MonthlyFinanceConfig | null> {
       const rows = await db
-        .select()
+        .select(configColumns)
         .from(monthlyFinanceConfigs)
         .where(eq(monthlyFinanceConfigs.monthKey, monthKey))
         .limit(1);
@@ -220,33 +275,32 @@ export function createFinanceRepository(db: AppDatabase): FinanceRepository {
     },
 
     async upsertMonthlyConfig(config: MonthlyFinanceConfig): Promise<void> {
+      const row = configRow(config);
       await db
         .insert(monthlyFinanceConfigs)
-        .values({
-          monthKey: config.monthKey,
-          customStartDate: config.customStartDate,
-          customEndDate: config.customEndDate,
-          periodStartDate: config.periodStartDate ?? config.customStartDate,
-          periodEndDate: config.periodEndDate ?? config.customEndDate,
-          manualGrossOverride: config.manualGrossOverride,
-          notes: config.notes,
-        })
-        .onConflictDoUpdate({
-          target: monthlyFinanceConfigs.monthKey,
-          set: {
-            customStartDate: config.customStartDate,
-            customEndDate: config.customEndDate,
-            periodStartDate: config.periodStartDate ?? config.customStartDate,
-            periodEndDate: config.periodEndDate ?? config.customEndDate,
-            manualGrossOverride: config.manualGrossOverride,
-            notes: config.notes,
-          },
-        });
+        .values(row)
+        .onConflictDoUpdate({ target: monthlyFinanceConfigs.monthKey, set: row });
+    },
+
+    replaceMonthStructure(config, entries): Promise<void> {
+      const row = configRow(config);
+      return Promise.resolve().then(() =>
+        db.transaction((tx) => {
+          tx.insert(monthlyFinanceConfigs)
+            .values(row)
+            .onConflictDoUpdate({ target: monthlyFinanceConfigs.monthKey, set: row })
+            .run();
+          tx.delete(monthlyFinanceEntries)
+            .where(eq(monthlyFinanceEntries.monthKey, config.monthKey))
+            .run();
+          for (const entry of entries) tx.insert(monthlyFinanceEntries).values(entry).run();
+        }),
+      );
     },
 
     async getAllConfigs(): Promise<MonthlyFinanceConfig[]> {
       const rows = await db
-        .select()
+        .select(configColumns)
         .from(monthlyFinanceConfigs)
         .orderBy(asc(monthlyFinanceConfigs.monthKey));
 
@@ -275,34 +329,8 @@ export function createFinanceRepository(db: AppDatabase): FinanceRepository {
     async upsertMonthlyEntry(entry: MonthlyFinanceEntry): Promise<void> {
       await db
         .insert(monthlyFinanceEntries)
-        .values({
-          id: entry.id,
-          monthKey: entry.monthKey,
-          templateId: entry.templateId,
-          name: entry.name,
-          category: entry.category,
-          valueMode: entry.valueMode,
-          value: entry.value,
-          icon: entry.icon,
-          color: entry.color,
-          sortOrder: entry.sortOrder,
-          isPaid: entry.isPaid,
-        })
-        .onConflictDoUpdate({
-          target: monthlyFinanceEntries.id,
-          set: {
-            monthKey: entry.monthKey,
-            templateId: entry.templateId,
-            name: entry.name,
-            category: entry.category,
-            valueMode: entry.valueMode,
-            value: entry.value,
-            icon: entry.icon,
-            color: entry.color,
-            sortOrder: entry.sortOrder,
-            isPaid: entry.isPaid,
-          },
-        });
+        .values(entry)
+        .onConflictDoUpdate({ target: monthlyFinanceEntries.id, set: entry });
     },
 
     async deleteMonthlyEntry(id: string): Promise<void> {
@@ -321,21 +349,7 @@ export function createFinanceRepository(db: AppDatabase): FinanceRepository {
         return;
       }
 
-      await db.insert(monthlyFinanceEntries).values(
-        entries.map((entry) => ({
-          id: entry.id,
-          monthKey: entry.monthKey,
-          templateId: entry.templateId,
-          name: entry.name,
-          category: entry.category,
-          valueMode: entry.valueMode,
-          value: entry.value,
-          icon: entry.icon,
-          color: entry.color,
-          sortOrder: entry.sortOrder,
-          isPaid: entry.isPaid,
-        })),
-      );
+      await db.insert(monthlyFinanceEntries).values([...entries]);
     },
 
     async getTemplates(options?: {
@@ -352,66 +366,22 @@ export function createFinanceRepository(db: AppDatabase): FinanceRepository {
     async upsertTemplate(template: FinanceTemplate): Promise<void> {
       await db
         .insert(financeTemplates)
-        .values({
-          id: template.id,
-          name: template.name,
-          category: template.category,
-          valueMode: template.valueMode,
-          value: template.value,
-          icon: template.icon,
-          color: template.color,
-          sortOrder: template.sortOrder,
-          isActive: template.isActive,
-        })
-        .onConflictDoUpdate({
-          target: financeTemplates.id,
-          set: {
-            name: template.name,
-            category: template.category,
-            valueMode: template.valueMode,
-            value: template.value,
-            icon: template.icon,
-            color: template.color,
-            sortOrder: template.sortOrder,
-            isActive: template.isActive,
-          },
-        });
+        .values(template)
+        .onConflictDoUpdate({ target: financeTemplates.id, set: template });
     },
 
     async insertManyTemplates(templates: ReadonlyArray<FinanceTemplate>): Promise<void> {
       if (templates.length === 0) {
         return;
       }
-      await db.insert(financeTemplates).values(
-        templates.map((template) => ({
-          id: template.id,
-          name: template.name,
-          category: template.category,
-          valueMode: template.valueMode,
-          value: template.value,
-          icon: template.icon,
-          color: template.color,
-          sortOrder: template.sortOrder,
-          isActive: template.isActive,
-        })),
-      );
+      await db.insert(financeTemplates).values([...templates]);
     },
 
     async insertManyConfigs(configs: ReadonlyArray<MonthlyFinanceConfig>): Promise<void> {
       if (configs.length === 0) {
         return;
       }
-      await db.insert(monthlyFinanceConfigs).values(
-        configs.map((config) => ({
-          monthKey: config.monthKey,
-          customStartDate: config.customStartDate,
-          customEndDate: config.customEndDate,
-          periodStartDate: config.periodStartDate ?? config.customStartDate,
-          periodEndDate: config.periodEndDate ?? config.customEndDate,
-          manualGrossOverride: config.manualGrossOverride,
-          notes: config.notes,
-        })),
-      );
+      await db.insert(monthlyFinanceConfigs).values(configs.map(configRow));
     },
 
     async deleteTemplate(id: string): Promise<void> {
@@ -426,10 +396,13 @@ export function createFinanceRepository(db: AppDatabase): FinanceRepository {
 
     async getConfiguredMonths(): Promise<string[]> {
       const rows = await db
-        .selectDistinct({ monthKey: monthlyFinanceEntries.monthKey })
+        .select({ monthKey: monthlyFinanceEntries.monthKey })
         .from(monthlyFinanceEntries)
-        .orderBy(desc(monthlyFinanceEntries.monthKey));
-      return rows.map((r) => r.monthKey);
+        .union(db.select({ monthKey: monthlyFinanceConfigs.monthKey }).from(monthlyFinanceConfigs));
+      return rows
+        .map((row) => row.monthKey)
+        .sort()
+        .reverse();
     },
   };
 }

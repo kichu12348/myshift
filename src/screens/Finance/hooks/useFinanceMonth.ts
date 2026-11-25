@@ -1,368 +1,129 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
+  DEFAULT_APP_SETTINGS,
   addMonths,
-  computeMonthlyWaterfall,
-  computePayPeriodShiftEarnings,
-  daysBetween,
+  getMonthStartDate,
   getYearMonth,
-  isLocalDate,
-  resolvePayPeriodWindow,
-  resolveRange,
-  type FinanceRuleType,
-  type FinanceValueMode,
+  resolveFinanceCycle,
+  periodBounds,
+  computeMonthAggregateWaterfall,
+  computePayPeriodShiftEarnings,
   type LocalDate,
   type MonthlyFinanceEntry,
-  type ResolvedShift,
-  type ShiftTemplate,
+  type PayPeriodEarnings,
   type YearMonth,
 } from '@/domain';
 import { useToday } from '@/hooks';
-import { createId } from '@/services';
 import {
-  selectExceptions,
-  selectFinanceStatus,
-  selectPayCycleProfile,
-  selectRotations,
-  selectShifts,
-  selectTemplates,
   useFinanceStore,
-  useRotationStore,
-  useShiftStore,
+  useSettingsStore,
   useTemplateStore,
+  selectTemplates,
+  selectPayCycleProfile,
 } from '@/store';
-import type { FinanceMonthData } from '../types';
+import { usePayPeriodShifts } from './usePayPeriodShifts';
 
-export interface UseFinanceMonthResult {
-  readonly visibleMonth: YearMonth;
-  readonly data: FinanceMonthData;
-  readonly primaryHourlyRate: number | null;
-  readonly goToPreviousMonth: () => void;
-  readonly goToNextMonth: () => void;
-  readonly goToCurrentMonth: () => void;
-  readonly setManualGross: (amount: number | null) => Promise<void>;
-  readonly setPaydayCutoff: (day: number) => Promise<void>;
-  readonly setPayPeriodDates: (startDate: string, endDate: string) => Promise<void>;
-  readonly togglePaid: (entryId: string) => Promise<void>;
-  readonly saveEntry: (params: {
-    readonly id?: string | undefined;
-    readonly name: string;
-    readonly category: FinanceRuleType;
-    readonly valueMode: FinanceValueMode;
-    readonly value: number;
-    readonly icon: string;
-    readonly color: string;
-    readonly saveAsTemplate: boolean;
-  }) => Promise<void>;
-  readonly deleteEntry: (id: string) => Promise<void>;
-  readonly copyStructure: (sourceMonthKey: string) => Promise<void>;
-  readonly resetToDefaultTemplates: () => Promise<void>;
-  readonly getConfiguredMonths: () => Promise<string[]>;
-  readonly updateBaseHourlyRate: (rate: number) => Promise<void>;
-}
-
-export function useFinanceMonth(initialMonth?: YearMonth): UseFinanceMonthResult {
+const EMPTY_ENTRIES: readonly MonthlyFinanceEntry[] = [];
+export function useFinanceMonth(initialMonth?: YearMonth) {
   const today = useToday();
-  const [visibleMonth, setVisibleMonth] = useState<YearMonth>(
-    () => initialMonth ?? getYearMonth(today),
-  );
-  const [isLoading, setIsLoading] = useState<boolean>(true);
-
-  const monthKey = useMemo(() => {
-    return `${visibleMonth.year}-${String(visibleMonth.month).padStart(2, '0')}`;
-  }, [visibleMonth]);
-
+  const [month, setMonth] = useState(() => initialMonth ?? getYearMonth(today));
+  const monthKey = getMonthStartDate(month).slice(0, 7);
+  const nextKey = getMonthStartDate(addMonths(month, 1)).slice(0, 7);
   const profile = useFinanceStore(selectPayCycleProfile);
-  const financeStatus = useFinanceStore(selectFinanceStatus);
-  const monthlyConfigs = useFinanceStore((s) => s.monthlyConfigs);
-  const monthlyEntries = useFinanceStore((s) => s.monthlyEntries);
-
-  const config = monthlyConfigs[monthKey];
-  const entries = useMemo(() => monthlyEntries[monthKey] ?? [], [monthlyEntries, monthKey]);
-
-  const windowResult = useMemo(() => {
-    return resolvePayPeriodWindow(monthKey, profile, config);
-  }, [monthKey, profile, config]);
-
-  const effectiveStartDate: LocalDate = useMemo(() => {
-    return isLocalDate(windowResult.effectiveStartDate)
-      ? windowResult.effectiveStartDate
-      : (windowResult.guessedStartDate as LocalDate);
-  }, [windowResult.effectiveStartDate, windowResult.guessedStartDate]);
-
-  const effectiveEndDate: LocalDate = useMemo(() => {
-    return isLocalDate(windowResult.effectiveEndDate)
-      ? windowResult.effectiveEndDate
-      : (windowResult.guessedEndDate as LocalDate);
-  }, [windowResult.effectiveEndDate, windowResult.guessedEndDate]);
-
-  useEffect(() => {
-    if (financeStatus === 'idle') {
-      void useFinanceStore.getState().loadPayCycleProfile();
-    }
-  }, [financeStatus]);
-
-  useEffect(() => {
-    let cancelled = false;
-    setIsLoading(true);
-
-    Promise.all([
-      useFinanceStore.getState().loadMonthData(monthKey),
-      useShiftStore.getState().loadRange(effectiveStartDate, effectiveEndDate),
-      useRotationStore.getState().loadExceptions(effectiveStartDate, effectiveEndDate),
-    ])
-      .then(() => {
-        if (!cancelled) {
-          setIsLoading(false);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setIsLoading(false);
-        }
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [monthKey, effectiveStartDate, effectiveEndDate]);
-
-  const shifts = useShiftStore(selectShifts);
-  const exceptions = useRotationStore(selectExceptions);
-  const rotations = useRotationStore(selectRotations);
+  const config = useFinanceStore((s) => s.monthlyConfigs[monthKey]);
+  const nextConfig = useFinanceStore((s) => s.monthlyConfigs[nextKey]);
+  const entries = useFinanceStore((s) => s.monthlyEntries[monthKey] ?? EMPTY_ENTRIES);
+  const requested = useFinanceStore((s) => s.activePaycheckFilter);
+  const weekStartDay =
+    useSettingsStore((s) => s.settings?.weekStart ?? DEFAULT_APP_SETTINGS.weekStart) === 1
+      ? ('monday' as const)
+      : ('sunday' as const);
   const templates = useTemplateStore(selectTemplates);
-
-  const templatesById = useMemo(() => {
-    const map = new Map<string, ShiftTemplate>();
-    for (const template of templates) {
-      map.set(template.id, template);
-    }
-    return map;
-  }, [templates]);
-
-  const resolvedDays = useMemo(() => {
-    return resolveRange(effectiveStartDate, effectiveEndDate, {
-      rotations,
-      exceptions,
-      manualShifts: shifts,
-      templatesById,
-    });
-  }, [effectiveStartDate, effectiveEndDate, rotations, exceptions, shifts, templatesById]);
-
-  const allShifts = useMemo(() => {
-    const list: ResolvedShift[] = [];
-    for (const day of resolvedDays.values()) {
-      for (const shift of day.shifts) {
-        list.push(shift);
-      }
-    }
-    return list;
-  }, [resolvedDays]);
-
-  const shiftEarnings = useMemo(() => {
-    return computePayPeriodShiftEarnings({
-      shifts: allShifts,
-      templatesById,
-      effectiveStartDate,
-      effectiveEndDate,
-      config: config ?? null,
-    });
-  }, [allShifts, templatesById, effectiveStartDate, effectiveEndDate, config]);
-
-  const waterfall = useMemo(() => {
-    return computeMonthlyWaterfall({
-      entries,
-      effectiveGrossPay: shiftEarnings.effectiveGrossPay,
-      workingShiftCount: shiftEarnings.workingShiftCount,
-    });
-  }, [entries, shiftEarnings.effectiveGrossPay, shiftEarnings.workingShiftCount]);
-
-  const daysRemaining = useMemo(() => {
-    if (today >= effectiveStartDate && today <= effectiveEndDate) {
-      return Math.max(1, daysBetween(today, effectiveEndDate) + 1);
-    }
-    if (today < effectiveStartDate) {
-      return Math.max(1, daysBetween(effectiveStartDate, effectiveEndDate) + 1);
-    }
-    return 1;
-  }, [today, effectiveStartDate, effectiveEndDate]);
-
-  const dailyAllowance = useMemo(() => {
-    if (waterfall.finalRemainingBalance <= 0) {
-      return 0;
-    }
-    return waterfall.finalRemainingBalance / daysRemaining;
-  }, [waterfall.finalRemainingBalance, daysRemaining]);
-
-  const unpaidBillsAmount = useMemo(() => {
-    return waterfall.waterfallItems
-      .filter((item) => !item.entry.isPaid)
-      .reduce((sum, item) => sum + item.computedAmount, 0);
-  }, [waterfall.waterfallItems]);
-
-  const goToPreviousMonth = useCallback(() => {
-    setVisibleMonth((curr) => addMonths(curr, -1));
-  }, []);
-
-  const goToNextMonth = useCallback(() => {
-    setVisibleMonth((curr) => addMonths(curr, 1));
-  }, []);
-
-  const goToCurrentMonth = useCallback(() => {
-    setVisibleMonth(getYearMonth(today));
-  }, [today]);
-
-  const setManualGross = useCallback(
-    async (amount: number | null): Promise<void> => {
-      await useFinanceStore.getState().setManualGrossOverride(monthKey, amount);
-    },
-    [monthKey],
+  const primary =
+    templates.find((t) => !t.isOff && (t.hourlyRate ?? 0) > 0) ?? templates.find((t) => !t.isOff);
+  const rate = primary?.hourlyRate ?? 0;
+  useEffect(() => {
+    void useFinanceStore.getState().loadMonthData(monthKey, nextKey);
+  }, [monthKey, nextKey]);
+  const cycle = useMemo(
+    () => resolveFinanceCycle(monthKey, profile, config),
+    [monthKey, profile, config],
   );
-
-  const setPaydayCutoff = useCallback(
-    async (day: number): Promise<void> => {
-      await useFinanceStore.getState().savePayCycleProfile({
-        ...profile,
-        paydayDayOfMonth: day,
+  const next = useMemo(
+    () => resolveFinanceCycle(nextKey, profile, nextConfig, cycle.settings),
+    [nextKey, profile, nextConfig, cycle.settings],
+  );
+  const bounds = periodBounds(cycle.periods);
+  const [preview, setPreview] = useState<{ start: LocalDate; end: LocalDate } | null>(null);
+  const shifts = usePayPeriodShifts(
+    preview && preview.start < bounds.start ? preview.start : bounds.start,
+    preview && preview.end > bounds.end ? preview.end : bounds.end,
+  );
+  const { aggregate, earnings } = useMemo(() => {
+    const earnings = new Map<string, PayPeriodEarnings>();
+    const inputs = cycle.periods.map((period, i) => {
+      const pay = computePayPeriodShiftEarnings({
+        period,
+        allShifts: shifts,
+        baseHourlyRate: rate,
+        weekStartDay,
+        ...cycle.settings,
       });
-    },
-    [profile],
-  );
-
-  const setPayPeriodDates = useCallback(
-    async (startDate: string, endDate: string): Promise<void> => {
-      await useFinanceStore.getState().setPayPeriodDates(monthKey, startDate, endDate);
-    },
-    [monthKey],
-  );
-
-  const togglePaid = useCallback(
-    async (entryId: string): Promise<void> => {
-      await useFinanceStore.getState().toggleEntryPaid(monthKey, entryId);
-    },
-    [monthKey],
-  );
-
-  const primaryWorkingTemplate = useMemo(() => {
-    return templates.find((t) => !t.isOff && t.hourlyRate !== null && t.hourlyRate > 0) ?? templates.find((t) => !t.isOff);
-  }, [templates]);
-
-  const primaryHourlyRate = primaryWorkingTemplate?.hourlyRate ?? null;
-
-  const saveEntry = useCallback(
-    async (params: {
-      readonly id?: string | undefined;
-      readonly name: string;
-      readonly category: FinanceRuleType;
-      readonly valueMode: FinanceValueMode;
-      readonly value: number;
-      readonly icon: string;
-      readonly color: string;
-      readonly saveAsTemplate: boolean;
-    }): Promise<void> => {
-      const entryId = params.id ?? createId();
-      const existing = entries.find((e) => e.id === entryId);
-      const newEntry: MonthlyFinanceEntry = {
-        id: entryId,
-        monthKey,
-        templateId: existing?.templateId ?? null,
-        name: params.name,
-        category: params.category,
-        valueMode: params.valueMode,
-        value: params.value,
-        icon: params.icon,
-        color: params.color,
-        sortOrder: existing?.sortOrder ?? entries.length + 1,
-        isPaid: existing?.isPaid ?? false,
+      earnings.set(period.periodKey, pay);
+      const following = cycle.periods[i + 1] ?? next.periods[0];
+      if (!following) throw new Error('Missing following payday');
+      return {
+        period,
+        earnings: pay,
+        entries,
+        payFrequency: cycle.settings.payFrequency,
+        override: cycle.overrides[period.periodKey] ?? {},
+        nextPaydayDate: following.paydayDate,
       };
-
-      await useFinanceStore.getState().upsertMonthlyEntry(monthKey, newEntry);
-
-      if (params.saveAsTemplate) {
-        await useFinanceStore.getState().upsertFinanceTemplate({
-          id: createId(),
-          name: params.name,
-          category: params.category,
-          valueMode: params.valueMode,
-          value: params.value,
-          icon: params.icon,
-          color: params.color,
-          sortOrder: entries.length + 1,
-          isActive: true,
-        });
-      }
-    },
-    [monthKey, entries],
-  );
-
-  const deleteEntry = useCallback(
-    async (id: string): Promise<void> => {
-      await useFinanceStore.getState().deleteMonthlyEntry(monthKey, id);
-    },
-    [monthKey],
-  );
-
-  const copyStructure = useCallback(
-    async (sourceMonthKey: string): Promise<void> => {
-      await useFinanceStore.getState().copyStructureFromMonth(sourceMonthKey, monthKey);
-    },
-    [monthKey],
-  );
-
-  const resetToDefaultTemplates = useCallback(
-    async (): Promise<void> => {
-      await useFinanceStore.getState().resetMonthToDefaultTemplates(monthKey);
-    },
-    [monthKey],
-  );
-
-  const getConfiguredMonths = useCallback(
-    async (): Promise<string[]> => {
-      return await useFinanceStore.getState().getConfiguredMonths();
-    },
-    [],
-  );
-
-  const updateBaseHourlyRate = useCallback(
-    async (rate: number): Promise<void> => {
-      if (primaryWorkingTemplate) {
-        await useTemplateStore.getState().updateTemplate({
-          ...primaryWorkingTemplate,
-          hourlyRate: rate,
-        });
-      }
-    },
-    [primaryWorkingTemplate],
-  );
-
-  const data: FinanceMonthData = {
-    monthKey,
-    profile,
-    config,
-    entries,
-    windowResult,
-    shiftEarnings,
-    waterfall,
-    dailyAllowance,
-    unpaidBillsAmount,
-    isLoading,
-  };
-
+    });
+    return { earnings, aggregate: computeMonthAggregateWaterfall(monthKey, inputs, today) };
+  }, [monthKey, today, cycle, entries, shifts, weekStartDay, rate, next]);
+  const filter =
+    cycle.periods.length === 1
+      ? 'all'
+      : requested === 'all' || cycle.periods.some((p) => p.paycheckIndex === requested)
+        ? requested
+        : 1;
+  const checks =
+    filter === 'all'
+      ? aggregate.paychecks
+      : aggregate.paychecks.filter((c) => c.period.paycheckIndex === filter);
+  const periods = checks.map((c) => c.period);
+  const active = filter === 'all' ? undefined : checks[0];
+  const range = periodBounds(periods);
+  const paydays = periods.map((p) => p.paydayDate).sort();
+  const payday = paydays.find((date) => date >= today) ?? paydays[paydays.length - 1] ?? range.end;
+  const overtime = periods.reduce((n, p) => n + (earnings.get(p.periodKey)?.overtimeHours ?? 0), 0);
   return {
-    visibleMonth,
-    data,
-    primaryHourlyRate,
-    goToPreviousMonth,
-    goToNextMonth,
-    goToCurrentMonth,
-    setManualGross,
-    setPaydayCutoff,
-    setPayPeriodDates,
-    togglePaid,
-    saveEntry,
-    deleteEntry,
-    copyStructure,
-    resetToDefaultTemplates,
-    getConfiguredMonths,
-    updateBaseHourlyRate,
+    month,
+    monthKey,
+    cycle,
+    entries,
+    checks: aggregate.paychecks,
+    filter,
+    range,
+    payday,
+    overtime,
+    rate,
+    primary,
+    shifts,
+    weekStartDay,
+    setPreview,
+    today,
+    manual: periods.some((p) => cycle.overrides[p.periodKey]?.manualGrossOverride != null),
+    gross: active?.effectiveGross ?? aggregate.totalGross,
+    taxes: active?.totalTaxes ?? aggregate.totalTaxes,
+    takeHome: active?.takeHomePay ?? aggregate.totalTakeHome,
+    unallocated: active?.unallocated ?? aggregate.totalUnallocated,
+    daily: active?.safeDailySpend ?? aggregate.safeDailySpend,
+    items: checks.flatMap((c) => [...c.taxItems, ...c.allocations]),
+    changeMonth: (delta: number) => setMonth((m) => addMonths(m, delta)),
+    currentMonth: () => setMonth(getYearMonth(today)),
   };
 }
+export type FinanceMonthView = ReturnType<typeof useFinanceMonth>;

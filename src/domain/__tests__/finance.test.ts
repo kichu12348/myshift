@@ -1,6 +1,11 @@
+import { DEFAULT_FINANCE_TEMPLATES } from '@/constants/financeTemplates';
 import {
-  DEFAULT_FINANCE_TEMPLATES,
   DEFAULT_PAY_CYCLE_PROFILE,
+  generatePayPeriodsForMonth,
+  computePaycheckWaterfall,
+  computeMonthAggregateWaterfall,
+  type PaycheckWaterfallOptions,
+  type PayPeriodWindow,
   cloneMonthFinanceStructure,
   computeMonthlyWaterfall,
   computePayPeriodShiftEarnings,
@@ -14,7 +19,8 @@ import {
   type MonthlyFinanceConfig,
   type MonthlyFinanceEntry,
   type PayCycleProfile,
-} from './index';
+} from '../finance';
+import type { LocalDate } from '../types';
 import type { ResolvedShift } from '../types/resolvedShift';
 import type { ShiftTemplate } from '../types/template';
 
@@ -377,6 +383,7 @@ describe('domain/finance', () => {
           value: 20, // 20% of 4000 = $800
           icon: 'shield',
           color: '#EF4444',
+          paycheckSlot: 1,
           sortOrder: 1,
           isPaid: false,
         },
@@ -390,6 +397,7 @@ describe('domain/finance', () => {
           value: 100, // $100 fixed
           icon: 'shield',
           color: '#EF4444',
+          paycheckSlot: 1,
           sortOrder: 2,
           isPaid: false,
         },
@@ -403,6 +411,7 @@ describe('domain/finance', () => {
           value: 1500, // $1500 fixed
           icon: 'home',
           color: '#F97316',
+          paycheckSlot: 1,
           sortOrder: 3,
           isPaid: false,
         },
@@ -416,6 +425,7 @@ describe('domain/finance', () => {
           value: 500, // $500 fixed
           icon: 'send',
           color: '#8a70d6',
+          paycheckSlot: 1,
           sortOrder: 4,
           isPaid: false,
         },
@@ -429,6 +439,7 @@ describe('domain/finance', () => {
           value: 10, // 10% of 4000 = $400
           icon: 'archive',
           color: '#10B981',
+          paycheckSlot: 1,
           sortOrder: 5,
           isPaid: false,
         },
@@ -490,6 +501,7 @@ describe('domain/finance', () => {
           value: 2000,
           icon: 'tool',
           color: '#EF4444',
+          paycheckSlot: 1,
           sortOrder: 1,
           isPaid: false,
         },
@@ -525,6 +537,7 @@ describe('domain/finance', () => {
           value: 1200,
           icon: 'home',
           color: '#F97316',
+          paycheckSlot: 1,
           sortOrder: 1,
           isPaid: true, // Marked as paid in previous month
         },
@@ -563,6 +576,7 @@ describe('domain/finance', () => {
           value: 1200,
           icon: 'home',
           color: '#5B7DB1',
+          paycheckSlot: 1,
           sortOrder: 1,
           isActive: true,
         },
@@ -574,6 +588,7 @@ describe('domain/finance', () => {
           value: 15,
           icon: 'percent',
           color: '#EF4444',
+          paycheckSlot: 1,
           sortOrder: 2,
           isActive: false,
         },
@@ -604,7 +619,7 @@ describe('domain/finance', () => {
         'Send Money Home',
         'Rent',
         'Utilities',
-        'Food',
+        'Food & Groceries',
         'Internet',
       ]);
     });
@@ -628,6 +643,286 @@ describe('domain/finance', () => {
 
       expect(DEFAULT_PAY_CYCLE_PROFILE.isConfigured).toBe(false);
       expect(DEFAULT_PAY_CYCLE_PROFILE.paydayDayOfMonth).toBe(25);
+    });
+  });
+});
+
+describe('paychecks', () => {
+  const anchor = '2026-11-06';
+  const [novemberFirst, novemberSecond] = generatePayPeriodsForMonth('2026-11', 'biweekly', anchor);
+  function required<T>(item: T | undefined): T {
+    if (item === undefined) throw new Error('Expected paycheck fixture');
+    return item;
+  }
+  const first = required(novemberFirst);
+  const second = required(novemberSecond);
+
+  it('includes cross-month work and finds two or three paydays on either side of the anchor', () => {
+    expect([first, second].map((p) => [p.periodKey, p.startDate, p.endDate, p.paydayDate])).toEqual(
+      [
+        ['2026-11:p1', '2026-10-24', '2026-11-06', '2026-11-06'],
+        ['2026-11:p2', '2026-11-07', '2026-11-20', '2026-11-20'],
+      ],
+    );
+    for (const knownPayday of [anchor, '2026-01-02']) {
+      expect(
+        generatePayPeriodsForMonth('2026-05', 'biweekly', knownPayday).map((p) => p.paydayDate),
+      ).toEqual(['2026-05-08', '2026-05-22']);
+    }
+    expect(
+      generatePayPeriodsForMonth('2026-10', 'biweekly', '2026-11-13').map((p) => [
+        p.paycheckIndex,
+        p.paydayDate,
+      ]),
+    ).toEqual([
+      [1, '2026-10-02'],
+      [2, '2026-10-16'],
+      [3, '2026-10-30'],
+    ]);
+  });
+
+  it('clamps monthly cutoffs over leap day and year boundaries', () => {
+    expect(generatePayPeriodsForMonth('2024-02', 'monthly')[0]).toMatchObject({
+      label: 'February',
+      startDate: '2024-02-01',
+      endDate: '2024-02-29',
+      paydayDate: '2024-02-29',
+    });
+    expect(generatePayPeriodsForMonth('2027-01', 'monthly', '', 25)[0]).toMatchObject({
+      startDate: '2026-12-26',
+      endDate: '2027-01-25',
+    });
+  });
+
+  it('overlays only saved fields and keeps the paycheck key when its payday moves', () => {
+    const periods = generatePayPeriodsForMonth('2024-02', 'semimonthly', '', 31, {
+      '2024-02:p2': { startDate: '2024-02-17', paydayDate: '2024-03-01' },
+    });
+    expect(periods.map((p) => [p.periodKey, p.startDate, p.endDate, p.paydayDate])).toEqual([
+      ['2024-02:p1', '2024-02-01', '2024-02-15', '2024-02-15'],
+      ['2024-02:p2', '2024-02-17', '2024-02-29', '2024-03-01'],
+    ]);
+    expect(() => generatePayPeriodsForMonth('2025-02', 'biweekly', '2025-02-29')).toThrow();
+    expect(() => generatePayPeriodsForMonth('2025-02', 'monthly', '', 0)).toThrow();
+    expect(() =>
+      generatePayPeriodsForMonth('2025-02', 'monthly', '', 31, {
+        '2025-02:p1': { endDate: '2025-01-31' },
+      }),
+    ).toThrow();
+  });
+
+  function shift(date: LocalDate, start = '07:00:00Z', grossHours = 13): ResolvedShift {
+    const startsAt = Date.parse(date + 'T' + start);
+    return {
+      id: date,
+      date,
+      startsAt,
+      endsAt: startsAt + grossHours * 3600000,
+      breakMinutes: 60,
+      templateId: null,
+      name: 'Work',
+      icon: 'sun',
+      color: '#5B7DB1',
+      isOff: false,
+      origin: 'manual',
+      rotationId: null,
+      notes: '',
+      reminderOverride: null,
+    };
+  }
+
+  it('pays 40 regular hours and 8 overtime hours at $30, after breaks', () => {
+    const days: LocalDate[] = ['2026-11-02', '2026-11-03', '2026-11-04', '2026-11-05'];
+    const allShifts = [
+      ...days.map((d) => shift(d)),
+      { ...shift('2026-11-06'), isOff: true },
+      shift('2026-11-07'),
+    ];
+    expect(
+      computePayPeriodShiftEarnings({
+        period: first,
+        allShifts,
+        baseHourlyRate: 30,
+        weekStartDay: 'monday',
+      }),
+    ).toEqual({
+      regularHours: 40,
+      overtimeHours: 8,
+      totalHours: 48,
+      workingShiftCount: 4,
+      regularPay: 1200,
+      overtimePay: 360,
+      autoGrossPay: 1560,
+    });
+  });
+
+  it('groups Sunday with the selected week and resets the threshold for the next week', () => {
+    const days: LocalDate[] = ['2026-10-29', '2026-10-30', '2026-10-31', '2026-11-01'];
+    const options = {
+      period: first,
+      allShifts: days.map((d) => shift(d)),
+      baseHourlyRate: 30,
+      overtimeMultiplier: 2,
+      weeklyOvertimeThresholdHours: 36,
+    };
+    expect(
+      computePayPeriodShiftEarnings({ ...options, weekStartDay: 'sunday' }).overtimeHours,
+    ).toBe(0);
+    expect(computePayPeriodShiftEarnings({ ...options, weekStartDay: 'monday' })).toMatchObject({
+      overtimeHours: 12,
+      overtimePay: 720,
+    });
+  });
+
+  it('includes an overnight shift by start date and prorates its break at the reference time', () => {
+    const night = shift('2026-11-06', '20:00:00Z', 12);
+    const opts = {
+      period: first,
+      allShifts: [night],
+      baseHourlyRate: 30,
+      weekStartDay: 'monday' as const,
+    };
+    expect(computePayPeriodShiftEarnings(opts).totalHours).toBe(11);
+    expect(
+      computePayPeriodShiftEarnings({ ...opts, referenceNow: new Date('2026-11-07T02:00:00Z') })
+        .totalHours,
+    ).toBe(5.5);
+    expect(
+      computePayPeriodShiftEarnings({ ...opts, referenceNow: new Date('2026-11-06T19:00:00Z') })
+        .workingShiftCount,
+    ).toBe(0);
+  });
+
+  function entry(
+    name: string,
+    category: MonthlyFinanceEntry['category'],
+    value: number,
+    slot: MonthlyFinanceEntry['paycheckSlot'],
+    sortOrder: number,
+  ): MonthlyFinanceEntry {
+    return {
+      name,
+      id: name,
+      category,
+      value,
+      paycheckSlot: slot,
+      sortOrder,
+      valueMode: category === 'tax' ? 'percentage' : 'fixed',
+      templateId: null,
+      monthKey: '2026-11',
+      icon: 'home',
+      color: '#5B7DB1',
+      isPaid: false,
+    };
+  }
+  const entries = [
+    entry('Groceries', 'expense', 400, 2, 4),
+    entry('Rent', 'expense', 1200, 2, 3),
+    entry('Send Money Home', 'remittance', 1500, 1, 2),
+    entry('Income Tax', 'tax', 20, 0, 5),
+  ];
+  function budget(
+    period: PayPeriodWindow,
+    gross: number,
+    nextPaydayDate: string,
+  ): PaycheckWaterfallOptions {
+    return {
+      period,
+      entries,
+      earnings: { autoGrossPay: gross, workingShiftCount: 5 },
+      nextPaydayDate,
+    };
+  }
+  const p1 = budget(first, 2600, second.paydayDate);
+  const p2 = budget(second, 2400, '2026-12-04');
+
+  it('taxes each gross independently and preserves each running balance and allocation tag', () => {
+    const month = computeMonthAggregateWaterfall('2026-11', [p2, p1]);
+    expect(month).toMatchObject({
+      totalGross: 5000,
+      totalTaxes: 1000,
+      totalTakeHome: 4000,
+      totalUnallocated: 900,
+      safeDailySpend: 32.14,
+    });
+    const a = computePaycheckWaterfall(p1);
+    const b = computePaycheckWaterfall(p2);
+    expect(month.paychecks).toEqual([a, b]);
+    expect(a).toMatchObject({
+      effectiveGross: 2600,
+      totalTaxes: 520,
+      takeHomePay: 2080,
+      unallocated: 580,
+      safeDailySpend: 41.42,
+    });
+    expect(b).toMatchObject({
+      effectiveGross: 2400,
+      totalTaxes: 480,
+      takeHomePay: 1920,
+      unallocated: 320,
+      safeDailySpend: 22.85,
+    });
+    expect(
+      [a, b].map((p) =>
+        p.taxItems.map((t) => [t.entry.paycheckSlot, t.balanceBefore, t.balanceAfter]),
+      ),
+    ).toEqual([[[0, 2600, 2080]], [[0, 2400, 1920]]]);
+    expect(
+      month.allocations.map((i) => [
+        i.entry.name,
+        i.entry.paycheckSlot,
+        i.paycheckIndex,
+        i.balanceBefore,
+        i.balanceAfter,
+        i.isOverdrawn,
+      ]),
+    ).toEqual([
+      ['Send Money Home', 1, 1, 2080, 580, false],
+      ['Rent', 2, 2, 1920, 720, false],
+      ['Groceries', 2, 2, 720, 320, false],
+    ]);
+  });
+
+  it('applies a recurring deduction three times in a three-paycheck month and P3 savings once', () => {
+    const month = '2026-10';
+    const periods = generatePayPeriodsForMonth(month, 'biweekly', '2026-11-13');
+    const entries = [entry('Tax', 'tax', 20, 0, 1), entry('Savings', 'savings', 50, 3, 2)].map(
+      (item) => ({ ...item, monthKey: month }),
+    );
+    const inputs = periods.map((period, i) => ({
+      ...budget(period, 100, periods[i + 1]?.paydayDate ?? '2026-11-13'),
+      entries,
+    }));
+    const result = computeMonthAggregateWaterfall(month, inputs);
+    expect(result).toMatchObject({
+      totalGross: 300,
+      totalTaxes: 60,
+      totalTakeHome: 240,
+      totalUnallocated: 190,
+    });
+    expect(result.allocations).toHaveLength(1);
+    expect(result.allocations[0]).toMatchObject({
+      paycheckIndex: 3,
+      entry: { paycheckSlot: 3 },
+      balanceBefore: 80,
+      balanceAfter: 30,
+    });
+  });
+
+  it('honors a zero override, flags overdrafts, and reports zero spend after the next payday', () => {
+    const check = computePaycheckWaterfall({ ...p1, override: { manualGrossOverride: 0 } });
+    expect(check).toMatchObject({
+      effectiveGross: 0,
+      totalTaxes: 0,
+      unallocated: -1500,
+      safeDailySpend: 0,
+    });
+    expect(check.allocations[0]?.isOverdrawn).toBe(true);
+    expect(computePaycheckWaterfall({ ...p2, asOfDate: '2026-12-04' }).safeDailySpend).toBe(0);
+    expect(computeMonthAggregateWaterfall('2027-01', [p1, p2])).toMatchObject({
+      paychecks: [],
+      totalGross: 0,
+      safeDailySpend: 0,
     });
   });
 });

@@ -1,3 +1,4 @@
+import { DEFAULT_PAY_CYCLE_SETTINGS } from '@/domain/finance';
 import {
   mapRowToFinanceTemplate,
   mapRowToMonthlyFinanceConfig,
@@ -86,10 +87,14 @@ describe('financeRepository row mapping and validation', () => {
         value: 1200,
         icon: 'home',
         color: '#F97316',
+        paycheckSlot: 1,
         sortOrder: 1,
         isActive: true,
       };
 
+      expect(() => mapRowToFinanceTemplate({ ...row, paycheckSlot: 4 })).toThrow(
+        DataIntegrityError,
+      );
       const domain = mapRowToFinanceTemplate(row);
       expect(domain).toEqual({
         id: 'tpl-rent',
@@ -99,6 +104,7 @@ describe('financeRepository row mapping and validation', () => {
         value: 1200,
         icon: 'home',
         color: '#F97316',
+        paycheckSlot: 1,
         sortOrder: 1,
         isActive: true,
       });
@@ -113,6 +119,7 @@ describe('financeRepository row mapping and validation', () => {
         value: 50,
         icon: 'play',
         color: '#F97316',
+        paycheckSlot: 1,
         sortOrder: 1,
         isActive: true,
       };
@@ -129,6 +136,7 @@ describe('financeRepository row mapping and validation', () => {
         value: 50,
         icon: 'play',
         color: 'red', // Not #RRGGBB
+        paycheckSlot: 1,
         sortOrder: 1,
         isActive: true,
       };
@@ -141,6 +149,8 @@ describe('financeRepository row mapping and validation', () => {
     it('maps valid database row to domain MonthlyFinanceConfig', () => {
       const row = {
         monthKey: '2026-11',
+        ...DEFAULT_PAY_CYCLE_SETTINGS,
+        periodOverridesByKey: {},
         customStartDate: '2026-10-26',
         customEndDate: '2026-11-25',
         periodStartDate: '2026-10-26',
@@ -149,9 +159,36 @@ describe('financeRepository row mapping and validation', () => {
         notes: 'November budget',
       };
 
+      const valid = { '2026-11:p2': { startDate: '2026-11-07', manualGrossOverride: 0 } };
+      expect(
+        mapRowToMonthlyFinanceConfig({ ...row, periodOverridesByKey: JSON.stringify(valid) })
+          .periodOverridesByKey,
+      ).toEqual(valid);
+      for (const invalid of [
+        '{',
+        '[]',
+        { '2026-12:p1': {} },
+        { '2026-11:p2': { paydayDate: '2026-11-31' } },
+        { '2026-11:p1': { manualGrossOverride: -1 } },
+      ]) {
+        expect(() =>
+          mapRowToMonthlyFinanceConfig({ ...row, periodOverridesByKey: invalid }),
+        ).toThrow(DataIntegrityError);
+      }
+      for (const patch of [
+        { payFrequency: 'unknown' },
+        { payFrequency: 'biweekly', anchorPaydayDate: '' },
+        { overtimeMultiplier: -1 },
+      ]) {
+        expect(() => mapRowToMonthlyFinanceConfig({ ...row, ...patch })).toThrow(
+          DataIntegrityError,
+        );
+      }
       const domain = mapRowToMonthlyFinanceConfig(row);
       expect(domain).toEqual({
         monthKey: '2026-11',
+        ...DEFAULT_PAY_CYCLE_SETTINGS,
+        periodOverridesByKey: {},
         customStartDate: '2026-10-26',
         customEndDate: '2026-11-25',
         periodStartDate: '2026-10-26',
@@ -164,6 +201,8 @@ describe('financeRepository row mapping and validation', () => {
     it('handles null overrides cleanly', () => {
       const row = {
         monthKey: '2026-11',
+        ...DEFAULT_PAY_CYCLE_SETTINGS,
+        periodOverridesByKey: {},
         customStartDate: null,
         customEndDate: null,
         periodStartDate: null,
@@ -175,6 +214,8 @@ describe('financeRepository row mapping and validation', () => {
       const domain = mapRowToMonthlyFinanceConfig(row);
       expect(domain).toEqual({
         monthKey: '2026-11',
+        ...DEFAULT_PAY_CYCLE_SETTINGS,
+        periodOverridesByKey: {},
         customStartDate: null,
         customEndDate: null,
         periodStartDate: null,
@@ -197,10 +238,14 @@ describe('financeRepository row mapping and validation', () => {
         value: 1500,
         icon: 'home',
         color: '#F97316',
+        paycheckSlot: 1,
         sortOrder: 1,
         isPaid: false,
       };
 
+      expect(() => mapRowToMonthlyFinanceEntry({ ...row, paycheckSlot: -1 })).toThrow(
+        DataIntegrityError,
+      );
       const domain = mapRowToMonthlyFinanceEntry(row);
       expect(domain).toEqual({
         id: 'entry-1',
@@ -212,6 +257,7 @@ describe('financeRepository row mapping and validation', () => {
         value: 1500,
         icon: 'home',
         color: '#F97316',
+        paycheckSlot: 1,
         sortOrder: 1,
         isPaid: false,
       });
@@ -228,6 +274,7 @@ describe('financeRepository row mapping and validation', () => {
         value: 15,
         icon: 'shield',
         color: '#EF4444',
+        paycheckSlot: 1,
         sortOrder: 1,
         isPaid: false,
       };

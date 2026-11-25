@@ -1,5 +1,9 @@
 import { epochToTimeOfDay, isLocalDate, isTimeOfDay } from './dates';
 import {
+  DEFAULT_PAY_CYCLE_SETTINGS,
+  isValidPayCycleSettings,
+  isPeriodOverrideMap,
+  isPaycheckSlot,
   isFinanceRuleType,
   isFinanceValueMode,
   isPayCycleLengthUnit,
@@ -307,7 +311,7 @@ function isPayCycleProfile(value: unknown): value is PayCycleProfile {
 }
 
 function isFinanceTemplate(value: unknown): value is FinanceTemplate {
-  if (!isRecord(value)) {
+  if (!isRecord(value) || !isPaycheckSlot(value.paycheckSlot)) {
     return false;
   }
 
@@ -394,15 +398,17 @@ function isMonthlyFinanceConfig(value: unknown): value is MonthlyFinanceConfig {
   ) {
     return false;
   }
-  if (typeof notes !== 'string') {
-    return false;
-  }
-
-  return true;
+  if (typeof notes !== 'string') return false;
+  return (
+    isLocalDate(monthKey + '-01') &&
+    isValidPayCycleSettings({ ...DEFAULT_PAY_CYCLE_SETTINGS, ...value }) &&
+    (value.periodOverridesByKey === undefined ||
+      isPeriodOverrideMap(value.periodOverridesByKey, monthKey))
+  );
 }
 
 function isMonthlyFinanceEntry(value: unknown): value is MonthlyFinanceEntry {
-  if (!isRecord(value)) {
+  if (!isRecord(value) || !isPaycheckSlot(value.paycheckSlot)) {
     return false;
   }
 
@@ -601,15 +607,16 @@ export function parseBackupPayload(rawJson: string): BackupPayload {
 
   let financeTemplates: ReadonlyArray<FinanceTemplate> | undefined;
   if ('financeTemplates' in parsed && parsed['financeTemplates'] !== undefined) {
-    if (
-      !Array.isArray(parsed['financeTemplates']) ||
-      !parsed['financeTemplates'].every(isFinanceTemplate)
-    ) {
+    const rows: unknown = parsed['financeTemplates'];
+    const financeTemplatesWithSlots = Array.isArray(rows)
+      ? rows.map((row: unknown): unknown => (isRecord(row) ? { paycheckSlot: 1, ...row } : row))
+      : null;
+    if (financeTemplatesWithSlots === null || !financeTemplatesWithSlots.every(isFinanceTemplate)) {
       throw new Error(
         'Invalid backup payload: "financeTemplates" must be an array of valid FinanceTemplate objects',
       );
     }
-    financeTemplates = parsed['financeTemplates'];
+    financeTemplates = financeTemplatesWithSlots;
   }
 
   let monthlyConfigs: ReadonlyArray<MonthlyFinanceConfig> | undefined;
@@ -627,15 +634,16 @@ export function parseBackupPayload(rawJson: string): BackupPayload {
 
   let monthlyEntries: ReadonlyArray<MonthlyFinanceEntry> | undefined;
   if ('monthlyEntries' in parsed && parsed['monthlyEntries'] !== undefined) {
-    if (
-      !Array.isArray(parsed['monthlyEntries']) ||
-      !parsed['monthlyEntries'].every(isMonthlyFinanceEntry)
-    ) {
+    const rows: unknown = parsed['monthlyEntries'];
+    const monthlyEntriesWithSlots = Array.isArray(rows)
+      ? rows.map((row: unknown): unknown => (isRecord(row) ? { paycheckSlot: 1, ...row } : row))
+      : null;
+    if (monthlyEntriesWithSlots === null || !monthlyEntriesWithSlots.every(isMonthlyFinanceEntry)) {
       throw new Error(
         'Invalid backup payload: "monthlyEntries" must be an array of valid MonthlyFinanceEntry objects',
       );
     }
-    monthlyEntries = parsed['monthlyEntries'];
+    monthlyEntries = monthlyEntriesWithSlots;
   }
 
   return {

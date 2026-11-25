@@ -11,6 +11,8 @@ import { useFinanceStore } from '@/store';
 jest.mock('@/db', () => ({
   repositories: {
     finance: {
+      getMonthlyConfig: jest.fn().mockResolvedValue(null),
+      getMonthlyEntries: jest.fn().mockResolvedValue([]),
       getTemplates: jest.fn().mockResolvedValue([]),
       upsertTemplate: jest.fn().mockResolvedValue(undefined),
       deleteTemplate: jest.fn().mockResolvedValue(undefined),
@@ -55,6 +57,7 @@ const mockTemplate: FinanceTemplate = {
   value: 1200,
   icon: 'home',
   color: '#5B7DB1',
+  paycheckSlot: 1,
   sortOrder: 1,
   isActive: true,
 };
@@ -62,6 +65,7 @@ const mockTemplate: FinanceTemplate = {
 describe('FinanceTemplateEditorScreen', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    useFinanceStore.getState().reset();
   });
 
   it('validates template name and amount on save', async () => {
@@ -72,8 +76,11 @@ describe('FinanceTemplateEditorScreen', () => {
       params: {},
     };
 
-    await renderWithProviders(<FinanceTemplateEditorScreen navigation={navigation} route={route} />);
+    await renderWithProviders(
+      <FinanceTemplateEditorScreen navigation={navigation} route={route} />,
+    );
 
+    expect(screen.queryByText('Default Paycheck')).toBeNull();
     await fireEvent.press(screen.getByText('Create Template'));
 
     expect(screen.getByText('Template name is required')).toBeTruthy();
@@ -93,7 +100,9 @@ describe('FinanceTemplateEditorScreen', () => {
       .spyOn(useFinanceStore.getState(), 'upsertFinanceTemplate')
       .mockResolvedValue(undefined);
 
-    await renderWithProviders(<FinanceTemplateEditorScreen navigation={navigation} route={route} />);
+    await renderWithProviders(
+      <FinanceTemplateEditorScreen navigation={navigation} route={route} />,
+    );
 
     await fireEvent.changeText(screen.getByLabelText('Template name'), 'Gym Membership');
     await fireEvent.changeText(screen.getByLabelText('Template amount'), '60');
@@ -116,6 +125,18 @@ describe('FinanceTemplateEditorScreen', () => {
   it('edits an existing finance template when templateId is provided', async () => {
     useFinanceStore.setState({
       templates: [mockTemplate],
+      viewedMonthKey: '2026-11',
+      monthlyConfigs: {
+        '2026-11': {
+          monthKey: '2026-11',
+          payFrequency: 'biweekly',
+          anchorPaydayDate: '2026-11-06',
+          customStartDate: null,
+          customEndDate: null,
+          manualGrossOverride: null,
+          notes: '',
+        },
+      },
     });
 
     const navigation = createMockNavigation();
@@ -129,11 +150,19 @@ describe('FinanceTemplateEditorScreen', () => {
       .spyOn(useFinanceStore.getState(), 'upsertFinanceTemplate')
       .mockResolvedValue(undefined);
 
-    await renderWithProviders(<FinanceTemplateEditorScreen navigation={navigation} route={route} />);
+    await renderWithProviders(
+      <FinanceTemplateEditorScreen navigation={navigation} route={route} />,
+    );
 
     expect(screen.getByDisplayValue('Apartment Rent')).toBeTruthy();
     expect(screen.getByDisplayValue('1200')).toBeTruthy();
 
+    await fireEvent.press(screen.getByRole('button', { name: 'Tax type' }));
+    expect(screen.getByRole('button', { name: 'Every', selected: true })).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: 'Bill type' }));
+    expect(screen.getByRole('button', { name: 'Paycheck 1', selected: true })).toBeTruthy();
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Paycheck 2' }));
     await fireEvent.changeText(screen.getByLabelText('Template name'), 'House Rent');
     await fireEvent.changeText(screen.getByLabelText('Template amount'), '1400');
 
@@ -143,6 +172,7 @@ describe('FinanceTemplateEditorScreen', () => {
       expect.objectContaining({
         id: 'tpl-rent-1',
         name: 'House Rent',
+        paycheckSlot: 2,
         value: 1400,
       }),
     );
@@ -167,7 +197,9 @@ describe('FinanceTemplateEditorScreen', () => {
       params: { templateId: 'tpl-rent-1' },
     };
 
-    await renderWithProviders(<FinanceTemplateEditorScreen navigation={navigation} route={route} />);
+    await renderWithProviders(
+      <FinanceTemplateEditorScreen navigation={navigation} route={route} />,
+    );
 
     // First tap prompts confirmation
     await fireEvent.press(screen.getByLabelText('Delete Template'));
@@ -182,4 +214,3 @@ describe('FinanceTemplateEditorScreen', () => {
     deleteSpy.mockRestore();
   });
 });
-

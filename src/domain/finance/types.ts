@@ -2,6 +2,45 @@ export type FinanceRuleType = 'tax' | 'expense' | 'remittance' | 'savings';
 
 export type FinanceValueMode = 'fixed' | 'percentage';
 
+export type PayFrequency = 'monthly' | 'biweekly' | 'semimonthly';
+export type PaycheckSlot = 0 | 1 | 2 | 3;
+export type PaycheckIndex = Exclude<PaycheckSlot, 0>;
+export type PaycheckViewFilter = PaycheckIndex | 'all';
+
+export interface PayCycleSettings {
+  readonly payFrequency: PayFrequency;
+  readonly anchorPaydayDate: string;
+  readonly overtimeMultiplier: number;
+  readonly weeklyOvertimeThresholdHours: number;
+}
+
+export interface PayPeriodOverride {
+  readonly startDate?: string | null;
+  readonly endDate?: string | null;
+  readonly paydayDate?: string | null;
+  readonly manualGrossOverride?: number | null;
+}
+
+export interface PayPeriodWindow {
+  readonly periodKey: string;
+  readonly monthKey: string;
+  readonly paycheckIndex: PaycheckIndex;
+  readonly label: string;
+  readonly startDate: string;
+  readonly endDate: string;
+  readonly paydayDate: string;
+}
+
+export interface PayPeriodEarnings {
+  readonly regularHours: number;
+  readonly overtimeHours: number;
+  readonly totalHours: number;
+  readonly workingShiftCount: number;
+  readonly regularPay: number;
+  readonly overtimePay: number;
+  readonly autoGrossPay: number;
+}
+
 export type PayCycleLengthUnit = 'financial-month' | 'days';
 
 export interface PayCycleProfile {
@@ -13,6 +52,7 @@ export interface PayCycleProfile {
 }
 
 export interface FinanceTemplate {
+  readonly paycheckSlot: PaycheckSlot;
   readonly id: string;
   readonly name: string;
   readonly category: FinanceRuleType;
@@ -25,6 +65,7 @@ export interface FinanceTemplate {
 }
 
 export interface MonthlyFinanceEntry {
+  readonly paycheckSlot: PaycheckSlot;
   readonly id: string;
   readonly monthKey: string; // 'YYYY-MM'
   readonly templateId: string | null;
@@ -38,7 +79,8 @@ export interface MonthlyFinanceEntry {
   readonly isPaid: boolean;
 }
 
-export interface MonthlyFinanceConfig {
+export interface MonthlyFinanceConfig extends Partial<PayCycleSettings> {
+  readonly periodOverridesByKey?: Readonly<Record<string, PayPeriodOverride>>;
   readonly monthKey: string; // 'YYYY-MM'
   readonly customStartDate: string | null; // 'YYYY-MM-DD' override (null = auto guess)
   readonly customEndDate: string | null; // 'YYYY-MM-DD' override (null = auto guess)

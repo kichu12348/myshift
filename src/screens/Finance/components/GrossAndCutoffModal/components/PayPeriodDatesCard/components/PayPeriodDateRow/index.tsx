@@ -1,79 +1,65 @@
-import type { ReactElement } from 'react';
-import { Pressable, View } from 'react-native';
-import { Icon } from '@/components/Icon';
-import { Text } from '@/components/Text';
+import { useState, type ReactElement } from 'react';
+import { View } from 'react-native';
+import { DatePickerModal, IconButton, Text, TextButton } from '@/components';
+import { addDays, isLocalDate } from '@/domain';
 import { makeStyles } from '@/theme';
-
-export interface PayPeriodDateRowProps {
-  readonly label: string;
-  readonly dateFormatted: string;
-  readonly onOpenPicker: () => void;
-  readonly testPillLabel: string;
+import { formatDateWithMonthShort } from '@/utils';
+interface Props {
+  label: string;
+  date: string;
+  onChange: (value: string) => void;
 }
-
-export function PayPeriodDateRow({
-  label,
-  dateFormatted,
-  onOpenPicker,
-  testPillLabel,
-}: PayPeriodDateRowProps): ReactElement {
-  const styles = useStyles();
-
+export function PayPeriodDateRow({ label, date, onChange }: Props): ReactElement | null {
+  const [picker, setPicker] = useState(false),
+    styles = useStyles();
+  if (!isLocalDate(date)) return null;
   return (
     <View style={styles.row}>
-      <View style={styles.rowLeft}>
-        <Icon name="calendar" size={18} tone="muted" />
-        <Text variant="body">{label}</Text>
+      <Text variant="body" style={styles.label}>
+        {label}
+      </Text>
+      <View style={styles.controls}>
+        <IconButton
+          iconName="chevron-left"
+          accessibilityLabel={'Earlier ' + label}
+          onPress={() => onChange(addDays(date, -1))}
+        />
+        <TextButton
+          tone="text"
+          label={formatDateWithMonthShort(date)}
+          accessibilityLabel={'Select ' + label}
+          onPress={() => setPicker(true)}
+        />
+        <IconButton
+          iconName="chevron-right"
+          accessibilityLabel={'Later ' + label}
+          onPress={() => onChange(addDays(date, 1))}
+        />
       </View>
-
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={testPillLabel}
-        onPress={onOpenPicker}
-        style={({ pressed }) => [styles.datePill, pressed && styles.pressed]}
-        hitSlop={styles.hitSlop}
-      >
-        <Text variant="bodySmall" weight="semibold" tabularNums tone="onAccent">
-          {dateFormatted}
-        </Text>
-      </Pressable>
+      {picker && (
+        <DatePickerModal
+          visible
+          title={'Select ' + label}
+          selectedDate={date}
+          onClose={() => setPicker(false)}
+          onConfirm={(d) => {
+            if (d) onChange(d);
+            setPicker(false);
+          }}
+        />
+      )}
     </View>
   );
 }
-
 const useStyles = makeStyles((theme) => ({
   row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.sm,
     minHeight: theme.sizes.touchTarget,
-  },
-  rowLeft: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: theme.spacing.sm,
-    flex: 1,
-  },
-
-  datePill: {
-    backgroundColor: theme.colors.primary,
-    borderRadius: theme.radius.sm,
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
     paddingHorizontal: theme.spacing.sm,
-    paddingVertical: theme.spacing.xs,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: theme.sizes.hairline,
-    borderColor: theme.colors.border,
   },
-  pressed: {
-    opacity: 0.7,
-  },
-  hitSlop: {
-    top: theme.spacing.xs,
-    bottom: theme.spacing.xs,
-    left: theme.spacing.xs,
-    right: theme.spacing.xs,
-  },
+  controls: { flexDirection: 'row', alignItems: 'center' },
+  label: { flexGrow: 1 },
 }));

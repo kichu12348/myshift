@@ -5,21 +5,23 @@ import type { FinanceValueMode } from '@/domain';
 import { haptics } from '@/services';
 import { makeStyles, useTheme } from '@/theme';
 
-export interface FinanceTemplateAmountCardProps {
+export interface FinanceAmountFieldProps {
   readonly valueMode: FinanceValueMode;
   readonly onChangeValueMode: (mode: FinanceValueMode) => void;
   readonly value: string;
   readonly onChangeValue: (value: string) => void;
+  readonly accessibilityLabel?: string;
   readonly error?: string | undefined;
 }
 
-export function FinanceTemplateAmountCard({
+export function FinanceAmountField({
   valueMode,
   onChangeValueMode,
   value,
   onChangeValue,
+  accessibilityLabel = 'Template amount',
   error,
-}: FinanceTemplateAmountCardProps): ReactElement {
+}: FinanceAmountFieldProps): ReactElement {
   const { theme } = useTheme();
   const styles = useStyles();
 
@@ -81,7 +83,7 @@ export function FinanceTemplateAmountCard({
           keyboardType="decimal-pad"
           value={value}
           onChangeText={onChangeValue}
-          accessibilityLabel="Template amount"
+          accessibilityLabel={accessibilityLabel}
         />
       </View>
       {error !== undefined ? (
@@ -111,6 +113,7 @@ const useStyles = makeStyles((theme) => ({
     flexDirection: 'row',
   },
   togglePill: {
+    minHeight: theme.sizes.touchTarget,
     paddingHorizontal: theme.spacing.md,
     paddingVertical: theme.spacing.sm,
     borderRadius: theme.radius.full,
@@ -127,7 +130,7 @@ const useStyles = makeStyles((theme) => ({
     color: theme.colors.textMuted,
   },
   inputBox: {
-    height: theme.sizes.inputBoxHeight,
+    minHeight: theme.sizes.inputBoxHeight,
     backgroundColor: theme.colors.surfaceRaised,
     borderRadius: theme.radius.md,
     borderWidth: theme.sizes.hairline,
@@ -144,11 +147,11 @@ const useStyles = makeStyles((theme) => ({
     flex: 1,
     fontSize: theme.typography.size.body,
     color: theme.colors.text,
-    paddingVertical: 0,
+    minHeight: theme.sizes.touchTarget,
   },
   amountTextInput: {
     fontSize: theme.typography.size.title,
-    fontWeight: '600',
+    fontWeight: theme.typography.weight.semibold,
     fontVariant: theme.typography.fontVariant.tabularNums,
   },
   hitSlop: {
@@ -158,4 +161,3 @@ const useStyles = makeStyles((theme) => ({
     right: theme.spacing.xs,
   },
 }));
-

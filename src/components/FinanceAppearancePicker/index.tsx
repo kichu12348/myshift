@@ -5,7 +5,7 @@ import { Text } from '@/components/Text';
 import { haptics } from '@/services';
 import { makeStyles, resolveShiftColor, shiftColorPresets, useTheme } from '@/theme';
 
-export interface FinanceTemplateAppearanceCardProps {
+export interface FinanceAppearancePickerProps {
   readonly color: string;
   readonly onChangeColor: (color: string) => void;
   readonly icon: string;
@@ -31,12 +31,12 @@ const FEATHER_ICONS: readonly IconName[] = [
   'archive',
 ];
 
-export function FinanceTemplateAppearanceCard({
+export function FinanceAppearancePicker({
   color,
   onChangeColor,
   icon,
   onChangeIcon,
-}: FinanceTemplateAppearanceCardProps): ReactElement {
+}: FinanceAppearancePickerProps): ReactElement {
   const { theme } = useTheme();
   const styles = useStyles();
   const [isExpanded, setIsExpanded] = useState(false);
@@ -65,11 +65,7 @@ export function FinanceTemplateAppearanceCard({
         </View>
         <View style={styles.cardRight}>
           <View style={[styles.colorDot, { backgroundColor: resolvedColor }]} />
-          <Icon
-            name={isExpanded ? 'chevron-down' : 'chevron-right'}
-            size={16}
-            tone="muted"
-          />
+          <Icon name={isExpanded ? 'chevron-down' : 'chevron-right'} size={16} tone="muted" />
         </View>
       </Pressable>
 
@@ -174,6 +170,10 @@ const useStyles = makeStyles((theme) => ({
     gap: theme.spacing.xs,
   },
   swatchTouch: {
+    minHeight: theme.sizes.touchTarget,
+    minWidth: theme.sizes.touchTarget,
+    alignItems: 'center',
+    justifyContent: 'center',
     padding: theme.spacing.xs,
     borderRadius: theme.radius.full,
   },
@@ -212,4 +212,3 @@ const useStyles = makeStyles((theme) => ({
     right: theme.spacing.xs,
   },
 }));
-

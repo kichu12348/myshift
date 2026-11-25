@@ -1,8 +1,7 @@
-import { DEFAULT_SHIFT_TEMPLATES } from '@/constants';
+import { DEFAULT_FINANCE_TEMPLATES, DEFAULT_SHIFT_TEMPLATES } from '@/constants';
 import { repositories } from '@/db';
 import {
   DEFAULT_APP_SETTINGS,
-  DEFAULT_FINANCE_TEMPLATES,
   createBackupPayload,
   getMonthDateRange,
   resolveRange,
@@ -75,6 +74,9 @@ export async function initializeStores(): Promise<void> {
       }
     }
     await useFinanceStore.getState().loadTemplates();
+    const templateLoad = useFinanceStore.getState();
+    if (templateLoad.status === 'error')
+      throw new Error(templateLoad.error ?? 'Failed to load finance templates');
 
     logger.info('Store initialization complete');
   } catch (err: unknown) {

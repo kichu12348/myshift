@@ -64,6 +64,7 @@ describe('ScheduleRowAccessories', () => {
           value: 20,
           icon: 'percent',
           color: '#EF4444',
+          paycheckSlot: 1,
           sortOrder: 1,
           isActive: true,
         },
