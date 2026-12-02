@@ -1,4 +1,10 @@
-import { computeCheckShiftIncome, type Rotation, type RotationException, type Shift, type ShiftTemplate } from '@/domain';
+import {
+  computeCheckShiftIncome,
+  type Rotation,
+  type RotationException,
+  type Shift,
+  type ShiftTemplate,
+} from '@/domain';
 import { fakeFinanceRepository } from '@/testing/financeRepository';
 import { createFinanceStore, type FinanceShiftDataSource } from '../useFinanceStore';
 

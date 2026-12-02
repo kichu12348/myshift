@@ -79,7 +79,8 @@ function buildInitialDraft(
 ): InitialDraftSnapshot {
   const suggested = suggestNextCheckRange(checks, today);
   const isEdit = initialMode === 'edit' && activeCheck !== null;
-  const focusDate = initialMode === 'create' ? suggested.startDate : activeCheck?.startDate ?? today;
+  const focusDate =
+    initialMode === 'create' ? suggested.startDate : (activeCheck?.startDate ?? today);
 
   return {
     visibleMonth: getYearMonth(focusDate),
@@ -215,7 +216,8 @@ export function useCheckCalendarDraft({
 
     if (template === null) {
       if (prevTemplate !== undefined && draftName === prevTemplate.name) setDraftName('');
-      if (prevTemplate !== undefined && draftColor === prevTemplate.color) setDraftColor(DEFAULT_FINANCE_COLOR);
+      if (prevTemplate !== undefined && draftColor === prevTemplate.color)
+        setDraftColor(DEFAULT_FINANCE_COLOR);
       const range =
         checks.length === 0
           ? suggestNextCheckRange([], getMonthStartDate(visibleMonth), null)
@@ -275,7 +277,12 @@ export function useCheckCalendarDraft({
       setOverlapNotice(
         `Cannot overlap with ${rangeConflict.name} (${formatMonthDayRange(rangeConflict.startDate, rangeConflict.endDate)})`,
       );
-      const { endDate: clampedEnd } = clampEndDateToNextCheck(draftStart, date, checks, editingCheck?.id);
+      const { endDate: clampedEnd } = clampEndDateToNextCheck(
+        draftStart,
+        date,
+        checks,
+        editingCheck?.id,
+      );
       setDraftEnd(clampedEnd);
       return;
     }

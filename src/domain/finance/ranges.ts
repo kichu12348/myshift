@@ -15,7 +15,9 @@ export function sortChecksChronologically(checks: readonly FinanceCheck[]): Fina
 }
 
 export function isValidDateRange(startDate: LocalDate, endDate: LocalDate): boolean {
-  return isLocalDate(startDate) && isLocalDate(endDate) && compareLocalDates(startDate, endDate) <= 0;
+  return (
+    isLocalDate(startDate) && isLocalDate(endDate) && compareLocalDates(startDate, endDate) <= 0
+  );
 }
 
 /**

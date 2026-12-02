@@ -1,8 +1,5 @@
 import { create, type StoreApi, type UseBoundStore } from 'zustand';
-import {
-  DEFAULT_FINANCE_CHECK_TEMPLATES,
-  DEFAULT_FINANCE_TEMPLATE_ITEMS,
-} from '@/constants';
+import { DEFAULT_FINANCE_CHECK_TEMPLATES, DEFAULT_FINANCE_TEMPLATE_ITEMS } from '@/constants';
 import { repositories } from '@/db';
 import {
   findOverlappingCheck,
@@ -33,7 +30,10 @@ const logger = createLogger('store:finance');
 
 export interface FinanceShiftDataSource {
   readonly getShiftsByDateRange: (from: LocalDate, to: LocalDate) => Promise<Shift[]>;
-  readonly getExceptionsByDateRange: (from: LocalDate, to: LocalDate) => Promise<RotationException[]>;
+  readonly getExceptionsByDateRange: (
+    from: LocalDate,
+    to: LocalDate,
+  ) => Promise<RotationException[]>;
   readonly getAllRotations: () => Promise<Rotation[]>;
   readonly getAllTemplates: () => Promise<ShiftTemplate[]>;
 }
@@ -111,7 +111,9 @@ function nextSortOrder(rows: readonly { readonly sortOrder: number }[]): number 
   return rows.reduce((max, row) => Math.max(max, row.sortOrder), 0) + 1;
 }
 
-function sortItems<T extends { readonly sortOrder: number; readonly id: string }>(rows: readonly T[]): T[] {
+function sortItems<T extends { readonly sortOrder: number; readonly id: string }>(
+  rows: readonly T[],
+): T[] {
   return [...rows].sort((a, b) => a.sortOrder - b.sortOrder || a.id.localeCompare(b.id));
 }
 

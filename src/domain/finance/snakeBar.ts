@@ -21,8 +21,7 @@ export function getCalendarDayCheckMeta(
 ): CalendarDayCheckMeta | null {
   const owner = checks.find(
     (check) =>
-      compareLocalDates(date, check.startDate) >= 0 &&
-      compareLocalDates(date, check.endDate) <= 0,
+      compareLocalDates(date, check.startDate) >= 0 && compareLocalDates(date, check.endDate) <= 0,
   );
   if (owner === undefined) {
     return null;

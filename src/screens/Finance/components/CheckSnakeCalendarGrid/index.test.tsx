@@ -115,7 +115,9 @@ describe('CheckSnakeCalendarGrid', () => {
     expect(singleStyle.borderLeftWidth).toBeGreaterThan(0);
     expect(singleStyle.borderRightWidth).toBeGreaterThan(0);
 
-    expect(screen.getByRole('button', { name: 'Saturday, 14 November 2026, First Check' })).toBeDisabled();
+    expect(
+      screen.getByRole('button', { name: 'Saturday, 14 November 2026, First Check' }),
+    ).toBeDisabled();
   });
 
   it.each(['light', 'dark'] as const)(
@@ -159,8 +161,12 @@ describe('CheckSnakeCalendarGrid', () => {
         { theme },
       );
 
-      const selectedBtn = screen.getByRole('button', { name: 'Thursday, 5 November 2026, First Check' });
-      const unselectedBtn = screen.getByRole('button', { name: 'Wednesday, 18 November 2026, Second Check' });
+      const selectedBtn = screen.getByRole('button', {
+        name: 'Thursday, 5 November 2026, First Check',
+      });
+      const unselectedBtn = screen.getByRole('button', {
+        name: 'Wednesday, 18 November 2026, Second Check',
+      });
       expect(selectedBtn.props.accessibilityState).toEqual({ disabled: false, selected: true });
       expect(unselectedBtn.props.accessibilityState).toEqual({ disabled: false, selected: false });
 

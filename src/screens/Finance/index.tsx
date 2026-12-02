@@ -146,7 +146,10 @@ export function FinanceScreen(): ReactElement {
         />
       ) : null}
 
-      {chartModalOpen && data.activeCheck !== null && data.shiftIncome !== null && data.summary !== null ? (
+      {chartModalOpen &&
+      data.activeCheck !== null &&
+      data.shiftIncome !== null &&
+      data.summary !== null ? (
         <CheckChartModal
           check={data.activeCheck}
           income={data.shiftIncome}

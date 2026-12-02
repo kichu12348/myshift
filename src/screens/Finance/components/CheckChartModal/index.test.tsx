@@ -80,9 +80,11 @@ describe('CheckChartModal', () => {
       // Tap Rent slice on PieChart -> updates inspection card and toggles selection
       await fireEvent.press(screen.getByRole('button', { name: 'Pie slice Rent' }));
       expect(screen.getByText('Paid · 60% of paycheck')).toBeTruthy();
-      expect(screen.getByRole('button', { name: 'Inspect Rent' }).props.accessibilityState).toEqual({
-        selected: true,
-      });
+      expect(screen.getByRole('button', { name: 'Inspect Rent' }).props.accessibilityState).toEqual(
+        {
+          selected: true,
+        },
+      );
 
       // Switch to Bars view -> selection stays synced on Utilities when bar is pressed
       await fireEvent.press(screen.getByRole('radio', { name: 'Bars' }));
@@ -119,6 +121,8 @@ describe('CheckChartModal', () => {
       />,
     );
 
-    expect(screen.getByText('No positive income or bills to chart for this check yet.')).toBeTruthy();
+    expect(
+      screen.getByText('No positive income or bills to chart for this check yet.'),
+    ).toBeTruthy();
   });
 });

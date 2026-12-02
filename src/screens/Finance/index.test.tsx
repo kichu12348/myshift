@@ -232,24 +232,30 @@ describe('FinanceScreen', () => {
     await fireEvent.press(screen.getByRole('button', { name: 'Open check calendar' }));
     expect(await screen.findByText('Checks & Dates')).toBeTruthy();
     expect(
-      screen.getByRole('button', { name: 'Tuesday, 3 November 2026, First Check' }).props.accessibilityState,
+      screen.getByRole('button', { name: 'Tuesday, 3 November 2026, First Check' }).props
+        .accessibilityState,
     ).toEqual({ disabled: false, selected: true });
 
     // Click Rent Check in legend -> selects Rent Check's snake and keeps Checks & Dates modal open
     await fireEvent.press(screen.getByRole('button', { name: 'Select Rent Check' }));
     expect(screen.getByText('Checks & Dates')).toBeTruthy();
     expect(
-      screen.getByRole('button', { name: 'Friday, 20 November 2026, Rent Check' }).props.accessibilityState,
+      screen.getByRole('button', { name: 'Friday, 20 November 2026, Rent Check' }).props
+        .accessibilityState,
     ).toEqual({ disabled: false, selected: true });
     expect(
-      screen.getByRole('button', { name: 'Tuesday, 3 November 2026, First Check' }).props.accessibilityState,
+      screen.getByRole('button', { name: 'Tuesday, 3 November 2026, First Check' }).props
+        .accessibilityState,
     ).toEqual({ disabled: false, selected: false });
 
     // Click directly on First Check's snake -> selects First Check and keeps Checks & Dates modal open
-    await fireEvent.press(screen.getByRole('button', { name: 'Tuesday, 3 November 2026, First Check' }));
+    await fireEvent.press(
+      screen.getByRole('button', { name: 'Tuesday, 3 November 2026, First Check' }),
+    );
     expect(screen.getByText('Checks & Dates')).toBeTruthy();
     expect(
-      screen.getByRole('button', { name: 'Tuesday, 3 November 2026, First Check' }).props.accessibilityState,
+      screen.getByRole('button', { name: 'Tuesday, 3 November 2026, First Check' }).props
+        .accessibilityState,
     ).toEqual({ disabled: false, selected: true });
 
     // Edit First Check -> Rent Check dates are disabled
@@ -260,7 +266,9 @@ describe('FinanceScreen', () => {
 
     // Tapping Nov 30 (across Rent Check Nov 15..28) blocks with inline notice + haptics.error()
     await fireEvent.press(screen.getByRole('button', { name: 'Monday, 30 November 2026' }));
-    expect(await screen.findByText('Cannot overlap with Rent Check (Nov 15 – Nov 28)')).toBeTruthy();
+    expect(
+      await screen.findByText('Cannot overlap with Rent Check (Nov 15 – Nov 28)'),
+    ).toBeTruthy();
     expect(errorHapticSpy).toHaveBeenCalledTimes(1);
 
     // Close full-screen calendar modal via header close button

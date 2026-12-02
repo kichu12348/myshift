@@ -39,11 +39,7 @@ export { getCalendarDayCheckMeta, type CalendarDayCheckOptions } from './snakeBa
 
 export { computeCheckShiftIncome } from './income';
 
-export {
-  computeCheckSummary,
-  previewRemainingBalance,
-  resolveAllocationCents,
-} from './summary';
+export { computeCheckSummary, previewRemainingBalance, resolveAllocationCents } from './summary';
 
 export {
   buildCheckChartDataset,

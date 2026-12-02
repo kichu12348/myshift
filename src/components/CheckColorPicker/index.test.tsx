@@ -8,15 +8,16 @@ describe('CheckColorPicker', () => {
     async (theme) => {
       const onSelectColor = jest.fn();
 
-      await renderWithProviders(
-        <CheckColorPicker color="purple" onSelectColor={onSelectColor} />,
-        { theme },
-      );
+      await renderWithProviders(<CheckColorPicker color="purple" onSelectColor={onSelectColor} />, {
+        theme,
+      });
 
       expect(screen.getByText('Color')).toBeTruthy();
-      expect(screen.getByRole('button', { name: 'Color Purple' }).props.accessibilityState).toEqual({
-        selected: true,
-      });
+      expect(screen.getByRole('button', { name: 'Color Purple' }).props.accessibilityState).toEqual(
+        {
+          selected: true,
+        },
+      );
       expect(screen.getByRole('button', { name: 'Color Blue' }).props.accessibilityState).toEqual({
         selected: false,
       });

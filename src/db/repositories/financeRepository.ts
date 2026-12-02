@@ -49,9 +49,7 @@ export function mapFinanceCheck(row: typeof financeChecks.$inferSelect): Finance
   return checked(row, isFinanceCheck, 'finance_checks', row.id);
 }
 
-export function mapFinanceCheckItem(
-  row: typeof financeCheckItems.$inferSelect,
-): FinanceCheckItem {
+export function mapFinanceCheckItem(row: typeof financeCheckItems.$inferSelect): FinanceCheckItem {
   return checked(row, isFinanceCheckItem, 'finance_check_items', row.id);
 }
 
@@ -91,7 +89,9 @@ function assertNonOverlappingCheckInTx(tx: Transaction, check: FinanceCheck): vo
   const existing = tx.select().from(financeChecks).all().map(mapFinanceCheck);
   const conflict = findOverlappingCheck(check.startDate, check.endDate, existing, check.id);
   if (conflict !== null) {
-    throw new Error(`Overlaps with "${conflict.name}" (${conflict.startDate} – ${conflict.endDate})`);
+    throw new Error(
+      `Overlaps with "${conflict.name}" (${conflict.startDate} – ${conflict.endDate})`,
+    );
   }
 }
 
@@ -113,10 +113,14 @@ export function createFinanceRepository(db: AppDatabase): FinanceRepository {
           return;
         }
         if (templates.length > 0) {
-          tx.insert(financeCheckTemplates).values([...templates]).run();
+          tx.insert(financeCheckTemplates)
+            .values([...templates])
+            .run();
         }
         if (items.length > 0) {
-          tx.insert(financeTemplateItems).values([...items]).run();
+          tx.insert(financeTemplateItems)
+            .values([...items])
+            .run();
         }
       });
     },
@@ -255,16 +259,24 @@ export function createFinanceRepository(db: AppDatabase): FinanceRepository {
         tx.delete(financeCheckTemplates).run();
 
         if (data.checkTemplates.length > 0) {
-          tx.insert(financeCheckTemplates).values([...data.checkTemplates]).run();
+          tx.insert(financeCheckTemplates)
+            .values([...data.checkTemplates])
+            .run();
         }
         if (data.templateItems.length > 0) {
-          tx.insert(financeTemplateItems).values([...data.templateItems]).run();
+          tx.insert(financeTemplateItems)
+            .values([...data.templateItems])
+            .run();
         }
         if (data.checks.length > 0) {
-          tx.insert(financeChecks).values([...data.checks]).run();
+          tx.insert(financeChecks)
+            .values([...data.checks])
+            .run();
         }
         if (data.checkItems.length > 0) {
-          tx.insert(financeCheckItems).values([...data.checkItems]).run();
+          tx.insert(financeCheckItems)
+            .values([...data.checkItems])
+            .run();
         }
       });
     },

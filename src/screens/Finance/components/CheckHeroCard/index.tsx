@@ -87,7 +87,10 @@ export function CheckHeroCard({
             ]}
           />
           <View
-            style={[styles.segment, { width: `${summary.unpaidPct}%`, backgroundColor: unpaidColor }]}
+            style={[
+              styles.segment,
+              { width: `${summary.unpaidPct}%`, backgroundColor: unpaidColor },
+            ]}
           />
           <View
             style={[

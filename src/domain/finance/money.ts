@@ -31,11 +31,7 @@ export function parseAmount(text: string): number | null {
 /**
  * Parses a positive integer within optional inclusive [min, max] bounds, returning null on empty or invalid input.
  */
-export function parseOptionalPositiveInt(
-  text: string,
-  min = 1,
-  max = 366,
-): number | null {
+export function parseOptionalPositiveInt(text: string, min = 1, max = 366): number | null {
   const trimmed = text.trim();
   if (trimmed.length === 0) {
     return null;

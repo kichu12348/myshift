@@ -169,9 +169,11 @@ describe('Finance Check-Based Domain Engine', () => {
         endDate: '2026-11-03',
       };
       // November 2026 starts on Sunday (col 0 on Sunday week start)
-      expect(
-        getCalendarDayCheckMeta('2026-11-03', [singleCheck], { weekStart: 0 }),
-      ).toMatchObject({ position: 'single', isRowStart: false, isRowEnd: false });
+      expect(getCalendarDayCheckMeta('2026-11-03', [singleCheck], { weekStart: 0 })).toMatchObject({
+        position: 'single',
+        isRowStart: false,
+        isRowEnd: false,
+      });
 
       // Multi-week range: Sun Nov 1 to Sat Nov 14
       expect(getCalendarDayCheckMeta('2026-11-01', [check1], { weekStart: 0 })).toMatchObject({
@@ -324,23 +326,21 @@ describe('Finance Check-Based Domain Engine', () => {
       expect(summary.items[1]?.resolvedAmount).toBe(350);
       expect(summary.items[1]?.balanceAfter).toBe(650);
 
-      const preview = previewRemainingBalance(
-        2500,
-        items,
-        {
-          name: 'Phone',
-          category: 'bill',
-          valueMode: 'fixed',
-          value: 90,
-          icon: 'wifi',
-          color: 'blue',
-        },
-      );
+      const preview = previewRemainingBalance(2500, items, {
+        name: 'Phone',
+        category: 'bill',
+        valueMode: 'fixed',
+        value: 90,
+        icon: 'wifi',
+        color: 'blue',
+      });
       expect(preview).toBe(560);
     });
 
     it('rejects overlapping checks in backup validation and invalid ranges in isFinanceCheck', () => {
-      expect(isFinanceCheck({ ...check1, startDate: '2026-11-20', endDate: '2026-11-10' })).toBe(false);
+      expect(isFinanceCheck({ ...check1, startDate: '2026-11-20', endDate: '2026-11-10' })).toBe(
+        false,
+      );
 
       const overlappingBackup: FinanceBackup = {
         checkTemplates: [],

@@ -58,7 +58,11 @@ export function EditCheckIncomeModal({
       onClose={onClose}
       error={action.error}
     >
-      <View style={styles.modeTrack} accessibilityRole="radiogroup" accessibilityLabel="Income source">
+      <View
+        style={styles.modeTrack}
+        accessibilityRole="radiogroup"
+        accessibilityLabel="Income source"
+      >
         {(['auto', 'manual'] as const).map((option) => {
           const isSelected = mode === option;
           const label = option === 'auto' ? 'From Shifts' : 'Manual';
