@@ -112,6 +112,7 @@ describe('FinanceScreen', () => {
       await renderWithProviders(<FinanceScreen />, { theme });
 
       expect(await screen.findByText('No checks yet')).toBeTruthy();
+      expect(screen.queryByRole('button', { name: 'Open check charts' })).toBeNull();
 
       // Open full-screen calendar in create mode via empty state CTA
       await fireEvent.press(screen.getByRole('button', { name: 'Plan First Check' }));
@@ -191,6 +192,17 @@ describe('FinanceScreen', () => {
       // Step back to First November Check
       await fireEvent.press(screen.getByRole('button', { name: 'Previous check' }));
       expect(await screen.findByText('First November Check')).toBeTruthy();
+
+      // Open interactive Paycheck Breakdown charts modal for First November Check
+      await fireEvent.press(screen.getByRole('button', { name: 'Open check charts' }));
+      expect(await screen.findByText('First November Check Breakdown')).toBeTruthy();
+      await fireEvent.press(screen.getByRole('button', { name: 'Pie slice Send Money Home' }));
+      await fireEvent.press(screen.getByRole('radio', { name: 'Bars' }));
+      expect(screen.getByTestId('mock-bar-chart')).toBeTruthy();
+      await fireEvent.press(screen.getByRole('button', { name: 'Close charts' }));
+      await waitFor(() => {
+        expect(screen.queryByText('First November Check Breakdown')).toBeNull();
+      });
     },
   );
 

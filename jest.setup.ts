@@ -223,3 +223,113 @@ jest.mock('expo-haptics', () => ({
     Error: 'error',
   },
 }));
+
+jest.mock('expo-linear-gradient', () => {
+  const actualRN = jest.requireActual<typeof import('react-native')>('react-native');
+  return {
+    __esModule: true,
+    LinearGradient: actualRN.View,
+  };
+});
+
+jest.mock('react-native-svg', () => {
+  const actualRN = jest.requireActual<typeof import('react-native')>('react-native');
+  return {
+    __esModule: true,
+    default: actualRN.View,
+    Svg: actualRN.View,
+    Circle: actualRN.View,
+    Path: actualRN.View,
+    G: actualRN.View,
+    Rect: actualRN.View,
+    Line: actualRN.View,
+    Text: actualRN.Text,
+    Defs: actualRN.View,
+    RadialGradient: actualRN.View,
+    LinearGradient: actualRN.View,
+    Stop: actualRN.View,
+  };
+});
+
+jest.mock('react-native-gifted-charts', () => {
+  const react = jest.requireActual<typeof import('react')>('react');
+  const actualRN = jest.requireActual<typeof import('react-native')>('react-native');
+  const { Pressable, Text, View } = actualRN;
+
+  interface MockPieItem {
+    readonly value: number;
+    readonly tooltipText?: string;
+    readonly text?: string;
+    readonly focused?: boolean;
+    readonly onPress?: () => void;
+  }
+
+  interface MockPieProps {
+    readonly data: readonly MockPieItem[];
+    readonly centerLabelComponent?: () => React.ReactNode;
+    readonly onPress?: (item: MockPieItem, index: number) => void;
+  }
+
+  interface MockBarItem {
+    readonly value?: number;
+    readonly label?: string;
+    readonly onPress?: () => void;
+  }
+
+  interface MockBarProps {
+    readonly data?: readonly MockBarItem[];
+    readonly onPress?: (item: MockBarItem, index: number) => void;
+  }
+
+  return {
+    __esModule: true,
+    PieChart: ({ data, centerLabelComponent, onPress }: MockPieProps) =>
+      react.createElement(
+        View,
+        { testID: 'mock-pie-chart' },
+        centerLabelComponent ? centerLabelComponent() : null,
+        data.map((item, index) =>
+          react.createElement(
+            Pressable,
+            {
+              key: `pie-slice-${index}`,
+              accessibilityRole: 'button',
+              accessibilityLabel: `Pie slice ${item.tooltipText ?? item.text ?? String(index)}`,
+              accessibilityState: { selected: Boolean(item.focused) },
+              onPress: () => {
+                if (item.onPress) {
+                  item.onPress();
+                } else {
+                  onPress?.(item, index);
+                }
+              },
+            },
+            react.createElement(Text, null, item.tooltipText ?? item.text ?? String(item.value)),
+          ),
+        ),
+      ),
+    BarChart: ({ data = [], onPress }: MockBarProps) =>
+      react.createElement(
+        View,
+        { testID: 'mock-bar-chart' },
+        data.map((item, index) =>
+          react.createElement(
+            Pressable,
+            {
+              key: `bar-item-${index}`,
+              accessibilityRole: 'button',
+              accessibilityLabel: `Bar ${item.label ?? String(index)}`,
+              onPress: () => {
+                if (item.onPress) {
+                  item.onPress();
+                } else {
+                  onPress?.(item, index);
+                }
+              },
+            },
+            react.createElement(Text, null, item.label ?? String(item.value ?? 0)),
+          ),
+        ),
+      ),
+  };
+});

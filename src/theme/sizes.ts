@@ -83,6 +83,13 @@ export interface SizeTokens {
   readonly onboardingStepDotHeight: number;
   readonly onboardingHeroBadgeSize: number;
   readonly miniCalBlockHeight: number;
+  readonly chartPieRadius: number;
+  readonly chartPieInnerRadius: number;
+  readonly chartPieExtraRadius: number;
+  readonly chartBarHeight: number;
+  readonly chartBarWidth: number;
+  readonly chartBarSpacing: number;
+  readonly chartYAxisWidth: number;
 }
 
 export const sizes: SizeTokens = {
@@ -168,4 +175,11 @@ export const sizes: SizeTokens = {
   onboardingStepDotHeight: 8,
   onboardingHeroBadgeSize: 56,
   miniCalBlockHeight: 38,
+  chartPieRadius: 96,
+  chartPieInnerRadius: 58,
+  chartPieExtraRadius: 10,
+  chartBarHeight: 180,
+  chartBarWidth: 28,
+  chartBarSpacing: 18,
+  chartYAxisWidth: 46,
 };

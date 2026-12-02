@@ -46,6 +46,14 @@ export {
 } from './summary';
 
 export {
+  buildCheckChartDataset,
+  formatCompactChartAxisLabel,
+  type CheckChartDataset,
+  type CheckChartEntry,
+  type CheckChartEntryKind,
+} from './chart';
+
+export {
   FINANCE_PALETTE_KEYS,
   isFinanceAllocationFields,
   isFinanceBackup,

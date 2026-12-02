@@ -5,14 +5,18 @@ import { haptics } from '@/services';
 import { makeStyles } from '@/theme';
 
 export interface FinanceHeaderProps {
+  readonly showChartButton: boolean;
+  readonly onOpenChart: () => void;
   readonly onOpenCalendar: () => void;
   readonly onOpenTemplates: () => void;
 }
 
 /**
- * Top Finance screen header with title and padding-sized Calendar & Templates buttons.
+ * Top Finance screen header with title and padding-sized Chart, Calendar & Templates buttons.
  */
 export function FinanceHeader({
+  showChartButton,
+  onOpenChart,
   onOpenCalendar,
   onOpenTemplates,
 }: FinanceHeaderProps): ReactElement {
@@ -24,6 +28,20 @@ export function FinanceHeader({
         Finance
       </Text>
       <View style={styles.actions}>
+        {showChartButton ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Open check charts"
+            onPress={() => {
+              haptics.selection();
+              onOpenChart();
+            }}
+            hitSlop={styles.hitSlop}
+            style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}
+          >
+            <Icon name="pie-chart" size={20} tone="text" />
+          </Pressable>
+        ) : null}
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Open check calendar"

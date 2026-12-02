@@ -1,9 +1,11 @@
 import {
+  buildCheckChartDataset,
   clampEndDateToNextCheck,
   computeCheckShiftIncome,
   computeCheckSummary,
   computeMonthlyStats,
   findOverlappingCheck,
+  formatCompactChartAxisLabel,
   getCalendarDayCheckMeta,
   hasDateRangeOverlap,
   isDateSelectableForCheck,
@@ -353,6 +355,66 @@ describe('Finance Check-Based Domain Engine', () => {
         checkItems: [],
       };
       expect(isFinanceBackup(overlappingBackup)).toBe(false);
+    });
+  });
+
+  describe('check chart dataset builder', () => {
+    it('builds bill and remaining entries with percentages and omits remaining when overdrawn', () => {
+      const items: FinanceCheckItem[] = [
+        {
+          id: 'b1',
+          checkId: 'check-1',
+          templateItemId: null,
+          name: 'Send Money Home',
+          category: 'remittance',
+          valueMode: 'fixed',
+          value: 1500,
+          icon: 'send',
+          color: 'purple',
+          isPaid: true,
+          sortOrder: 1,
+        },
+        {
+          id: 'b2',
+          checkId: 'check-1',
+          templateItemId: null,
+          name: 'Phone',
+          category: 'bill',
+          valueMode: 'fixed',
+          value: 100,
+          icon: 'wifi',
+          color: 'blue',
+          isPaid: false,
+          sortOrder: 2,
+        },
+      ];
+
+      const summary = computeCheckSummary(2000, items, check1);
+      const dataset = buildCheckChartDataset(summary);
+      expect(dataset.entries).toHaveLength(3);
+      expect(dataset.entries[0]).toMatchObject({
+        id: 'b1',
+        label: 'Send Money Home',
+        shortLabel: 'Send Mo…',
+        amount: 1500,
+        pctOfIncome: 75,
+        kind: 'bill',
+      });
+      expect(dataset.entries[2]).toMatchObject({
+        id: '__remaining__',
+        label: 'Left to spend',
+        amount: 400,
+        pctOfIncome: 20,
+        kind: 'remaining',
+      });
+      expect(dataset.maxBarValue).toBe(2200);
+
+      const overdrawn = buildCheckChartDataset(computeCheckSummary(1000, items, check1));
+      expect(overdrawn.isOverdrawn).toBe(true);
+      expect(overdrawn.entries).toHaveLength(2);
+
+      expect(formatCompactChartAxisLabel('1500')).toBe('1.5k');
+      expect(formatCompactChartAxisLabel('450')).toBe('450');
     });
   });
 });

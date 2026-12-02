@@ -13,6 +13,7 @@ import { makeStyles } from '@/theme';
 import { ActiveCheckSwitcher } from './components/ActiveCheckSwitcher';
 import { BillEditorModal } from './components/BillEditorModal';
 import { CheckCalendarModal, type CalendarModalInitialMode } from './components/CheckCalendarModal';
+import { CheckChartModal } from './components/CheckChartModal';
 import { CheckHeroCard } from './components/CheckHeroCard';
 import { CheckItemsList } from './components/CheckItemsList';
 import { EditCheckIncomeModal } from './components/EditCheckIncomeModal';
@@ -30,12 +31,18 @@ export function FinanceScreen(): ReactElement {
   const data = useFinanceScreenData();
 
   const [calendarMode, setCalendarMode] = useState<CalendarModalInitialMode | null>(null);
+  const [chartModalOpen, setChartModalOpen] = useState(false);
   const [incomeSheetOpen, setIncomeSheetOpen] = useState(false);
   const [billModal, setBillModal] = useState<BillModalState | null>(null);
+
+  const hasActiveCheck =
+    data.activeCheck !== null && data.shiftIncome !== null && data.summary !== null;
 
   return (
     <View style={[styles.root, { paddingTop: insets.top }]}>
       <FinanceHeader
+        showChartButton={hasActiveCheck}
+        onOpenChart={() => setChartModalOpen(true)}
         onOpenCalendar={() => setCalendarMode('browse')}
         onOpenTemplates={() => navigation.navigate(ROOT_ROUTES.FINANCE_TEMPLATES)}
       />
@@ -136,6 +143,15 @@ export function FinanceScreen(): ReactElement {
           items={data.activeItems}
           item={billModal.mode === 'edit' ? billModal.item : null}
           onClose={() => setBillModal(null)}
+        />
+      ) : null}
+
+      {chartModalOpen && data.activeCheck !== null && data.shiftIncome !== null && data.summary !== null ? (
+        <CheckChartModal
+          check={data.activeCheck}
+          income={data.shiftIncome}
+          summary={data.summary}
+          onClose={() => setChartModalOpen(false)}
         />
       ) : null}
     </View>
