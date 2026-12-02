@@ -22,16 +22,17 @@ export type RootStackParamList = {
   readonly [ROOT_ROUTES.TEMPLATE_EDITOR]: {
     readonly templateId?: string | undefined;
   };
-  readonly [ROOT_ROUTES.FINANCE_TEMPLATE_LIST]: undefined;
-  readonly [ROOT_ROUTES.FINANCE_TEMPLATE_EDITOR]: {
-    readonly templateId?: string | undefined;
-  };
   readonly [ROOT_ROUTES.ROTATION_WIZARD]:
     | {
         readonly rotationId?: string | undefined;
       }
     | undefined;
   readonly [ROOT_ROUTES.REMINDER_SETTINGS]: undefined;
+  readonly [ROOT_ROUTES.PRESETS_MANAGER]:
+    | {
+        readonly paycheckKey?: LocalDate | undefined;
+      }
+    | undefined;
 };
 
 export type RootStackScreenProps<T extends keyof RootStackParamList> = NativeStackScreenProps<

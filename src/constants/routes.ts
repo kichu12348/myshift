@@ -4,10 +4,9 @@ export const ROOT_ROUTES = {
   SHIFT_EDITOR: 'ShiftEditor',
   TEMPLATE_LIST: 'TemplateList',
   TEMPLATE_EDITOR: 'TemplateEditor',
-  FINANCE_TEMPLATE_LIST: 'FinanceTemplateList',
-  FINANCE_TEMPLATE_EDITOR: 'FinanceTemplateEditor',
   ROTATION_WIZARD: 'RotationWizard',
   REMINDER_SETTINGS: 'ReminderSettings',
+  PRESETS_MANAGER: 'PresetsManager',
 } as const;
 
 export const TAB_ROUTES = {

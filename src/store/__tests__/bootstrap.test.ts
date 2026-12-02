@@ -2,19 +2,13 @@ import { exportFullBackup, restoreDatabaseAndStores } from '../bootstrap';
 import type {
   AppSettings,
   BackupPayload,
-  FinanceTemplate,
-  MonthlyFinanceConfig,
-  MonthlyFinanceEntry,
-  PayCycleProfile,
+  FinanceBackup,
   Rotation,
   RotationException,
   Shift,
   ShiftTemplate,
 } from '@/domain';
-import {
-  DEFAULT_APP_SETTINGS,
-  parseBackupPayload,
-} from '@/domain';
+import { DEFAULT_APP_SETTINGS, parseBackupPayload } from '@/domain';
 
 const mockSettingsGetOrCreate = jest.fn<Promise<AppSettings>, [defaults: AppSettings]>();
 const mockSettingsUpdate = jest.fn<Promise<void>, [settings: AppSettings]>();
@@ -23,10 +17,7 @@ const mockTemplatesGetAll = jest.fn<
   Promise<ShiftTemplate[]>,
   [options?: { readonly includeArchived?: boolean }]
 >();
-const mockTemplatesInsertMany = jest.fn<
-  Promise<void>,
-  [templates: ReadonlyArray<ShiftTemplate>]
->();
+const mockTemplatesInsertMany = jest.fn<Promise<void>, [templates: ReadonlyArray<ShiftTemplate>]>();
 const mockTemplatesDeleteAll = jest.fn<Promise<void>, []>();
 const mockTemplatesSeedIfEmpty = jest.fn<
   Promise<boolean>,
@@ -48,28 +39,8 @@ const mockShiftsGetAll = jest.fn<Promise<Shift[]>, []>();
 const mockShiftsInsertMany = jest.fn<Promise<void>, [shifts: ReadonlyArray<Shift>]>();
 const mockShiftsDeleteAll = jest.fn<Promise<void>, []>();
 
-const mockFinanceGetPayCycleProfile = jest.fn<Promise<PayCycleProfile>, []>();
-const mockFinanceSavePayCycleProfile = jest.fn<Promise<void>, [profile: PayCycleProfile]>();
-const mockFinanceGetTemplates = jest.fn<
-  Promise<FinanceTemplate[]>,
-  [options?: { readonly includeInactive?: boolean }]
->();
-const mockFinanceGetAllConfigs = jest.fn<Promise<MonthlyFinanceConfig[]>, []>();
-const mockFinanceGetAllEntries = jest.fn<Promise<MonthlyFinanceEntry[]>, []>();
-const mockFinanceInsertManyTemplates = jest.fn<
-  Promise<void>,
-  [templates: ReadonlyArray<FinanceTemplate>]
->();
-const mockFinanceInsertManyConfigs = jest.fn<
-  Promise<void>,
-  [configs: ReadonlyArray<MonthlyFinanceConfig>]
->();
-const mockFinanceInsertMonthlyEntries = jest.fn<
-  Promise<void>,
-  [entries: ReadonlyArray<MonthlyFinanceEntry>]
->();
-const mockFinanceDeleteAll = jest.fn<Promise<void>, []>();
-
+const mockBackup = jest.fn<Promise<FinanceBackup>, []>();
+const mockRestore = jest.fn<Promise<void>, [FinanceBackup]>();
 jest.mock('@/db', () => ({
   repositories: {
     settings: {
@@ -78,11 +49,9 @@ jest.mock('@/db', () => ({
     },
     templates: {
       getAll: (options?: { readonly includeArchived?: boolean }) => mockTemplatesGetAll(options),
-      insertMany: (templates: ReadonlyArray<ShiftTemplate>) =>
-        mockTemplatesInsertMany(templates),
+      insertMany: (templates: ReadonlyArray<ShiftTemplate>) => mockTemplatesInsertMany(templates),
       deleteAll: () => mockTemplatesDeleteAll(),
-      seedIfEmpty: (defaults: ReadonlyArray<ShiftTemplate>) =>
-        mockTemplatesSeedIfEmpty(defaults),
+      seedIfEmpty: (defaults: ReadonlyArray<ShiftTemplate>) => mockTemplatesSeedIfEmpty(defaults),
     },
     rotations: {
       getAll: () => mockRotationsGetAll(),
@@ -101,20 +70,14 @@ jest.mock('@/db', () => ({
       deleteAll: () => mockShiftsDeleteAll(),
     },
     finance: {
-      getPayCycleProfile: () => mockFinanceGetPayCycleProfile(),
-      savePayCycleProfile: (profile: PayCycleProfile) =>
-        mockFinanceSavePayCycleProfile(profile),
-      getTemplates: (options?: { readonly includeInactive?: boolean }) =>
-        mockFinanceGetTemplates(options),
-      getAllConfigs: () => mockFinanceGetAllConfigs(),
-      getAllEntries: () => mockFinanceGetAllEntries(),
-      insertManyTemplates: (templates: ReadonlyArray<FinanceTemplate>) =>
-        mockFinanceInsertManyTemplates(templates),
-      insertManyConfigs: (configs: ReadonlyArray<MonthlyFinanceConfig>) =>
-        mockFinanceInsertManyConfigs(configs),
-      insertMonthlyEntries: (entries: ReadonlyArray<MonthlyFinanceEntry>) =>
-        mockFinanceInsertMonthlyEntries(entries),
-      deleteAll: () => mockFinanceDeleteAll(),
+      backup: () => mockBackup(),
+      restore: (data: FinanceBackup) => mockRestore(data),
+      getOrCreateSettings: jest.fn().mockResolvedValue({
+        id: 'default',
+        anchorPaydayDate: '2026-11-06',
+        defaultPaycheckAmount: 2500,
+      }),
+      seedPresetsIfEmpty: jest.fn().mockResolvedValue([]),
     },
   },
 }));
@@ -144,52 +107,24 @@ describe('bootstrap exportFullBackup and restoreDatabaseAndStores', () => {
     archivedAt: null,
   };
 
-  const sampleProfile: PayCycleProfile = {
-    isConfigured: true,
-    paydayDayOfMonth: 25,
-    anchorPaydayDate: '2026-11-25',
-    cycleLengthUnit: 'financial-month',
-    cycleLengthDays: 28,
+  const finance: FinanceBackup = {
+    settings: {
+      id: 'default',
+      anchorPaydayDate: '2026-11-06',
+      defaultPaycheckAmount: 2500,
+    },
+    presets: [],
+    paychecks: [
+      {
+        paycheckKey: '2026-11-06',
+        slot: 'A',
+        amount: 4000,
+        isCustomAmount: true,
+        isInitialized: true,
+      },
+    ],
+    items: [],
   };
-
-  const sampleFinanceTemplate: FinanceTemplate = {
-    id: 'fin-tpl-1',
-    name: 'Tax',
-    category: 'tax',
-    valueMode: 'percentage',
-    value: 20,
-    icon: 'percent',
-    color: '#EF4444',
-    paycheckSlot: 1,
-    sortOrder: 1,
-    isActive: true,
-  };
-
-  const sampleFinanceConfig: MonthlyFinanceConfig = {
-    monthKey: '2026-11',
-    customStartDate: '2026-10-26',
-    customEndDate: '2026-11-25',
-    periodStartDate: '2026-10-26',
-    periodEndDate: '2026-11-25',
-    manualGrossOverride: 4000,
-    notes: 'Budget notes',
-  };
-
-  const sampleFinanceEntry: MonthlyFinanceEntry = {
-    id: 'fin-entry-1',
-    monthKey: '2026-11',
-    templateId: 'fin-tpl-1',
-    name: 'Tax',
-    category: 'tax',
-    valueMode: 'percentage',
-    value: 20,
-    icon: 'percent',
-    color: '#EF4444',
-    paycheckSlot: 1,
-    sortOrder: 1,
-    isPaid: true,
-  };
-
   beforeEach(() => {
     jest.clearAllMocks();
   });
@@ -200,10 +135,7 @@ describe('bootstrap exportFullBackup and restoreDatabaseAndStores', () => {
     mockRotationsGetAll.mockResolvedValueOnce([]);
     mockExceptionsGetAll.mockResolvedValueOnce([]);
     mockShiftsGetAll.mockResolvedValueOnce([]);
-    mockFinanceGetPayCycleProfile.mockResolvedValueOnce(sampleProfile);
-    mockFinanceGetTemplates.mockResolvedValueOnce([sampleFinanceTemplate]);
-    mockFinanceGetAllConfigs.mockResolvedValueOnce([sampleFinanceConfig]);
-    mockFinanceGetAllEntries.mockResolvedValueOnce([sampleFinanceEntry]);
+    mockBackup.mockResolvedValueOnce(finance);
 
     const json = await exportFullBackup();
     const parsed = parseBackupPayload(json);
@@ -211,10 +143,7 @@ describe('bootstrap exportFullBackup and restoreDatabaseAndStores', () => {
     expect(parsed.version).toBe(1);
     expect(parsed.settings).toEqual(sampleSettings);
     expect(parsed.templates).toEqual([sampleTemplate]);
-    expect(parsed.payCycleProfile).toEqual(sampleProfile);
-    expect(parsed.financeTemplates).toEqual([sampleFinanceTemplate]);
-    expect(parsed.monthlyConfigs).toEqual([sampleFinanceConfig]);
-    expect(parsed.monthlyEntries).toEqual([sampleFinanceEntry]);
+    expect(parsed.finance).toEqual(finance);
   });
 
   it('restores database and stores including finance records and resets stores', async () => {
@@ -222,7 +151,6 @@ describe('bootstrap exportFullBackup and restoreDatabaseAndStores', () => {
     mockExceptionsDeleteAll.mockResolvedValueOnce(undefined);
     mockRotationsDeleteAll.mockResolvedValueOnce(undefined);
     mockTemplatesDeleteAll.mockResolvedValueOnce(undefined);
-    mockFinanceDeleteAll.mockResolvedValueOnce(undefined);
 
     mockTemplatesInsertMany.mockResolvedValueOnce(undefined);
     mockRotationsInsertMany.mockResolvedValueOnce(undefined);
@@ -230,18 +158,11 @@ describe('bootstrap exportFullBackup and restoreDatabaseAndStores', () => {
     mockShiftsInsertMany.mockResolvedValueOnce(undefined);
     mockSettingsUpdate.mockResolvedValueOnce(undefined);
 
-    mockFinanceSavePayCycleProfile.mockResolvedValueOnce(undefined);
-    mockFinanceInsertManyTemplates.mockResolvedValueOnce(undefined);
-    mockFinanceInsertManyConfigs.mockResolvedValueOnce(undefined);
-    mockFinanceInsertMonthlyEntries.mockResolvedValueOnce(undefined);
-
     // Mocks for re-initializing stores:
     mockTemplatesSeedIfEmpty.mockResolvedValueOnce(false);
     mockSettingsGetOrCreate.mockResolvedValueOnce(sampleSettings);
     mockTemplatesGetAll.mockResolvedValueOnce([sampleTemplate]);
     mockRotationsGetAll.mockResolvedValueOnce([]);
-    mockFinanceGetPayCycleProfile.mockResolvedValueOnce(sampleProfile);
-    mockFinanceGetTemplates.mockResolvedValueOnce([sampleFinanceTemplate]);
 
     const payload: BackupPayload = {
       version: 1,
@@ -251,19 +172,11 @@ describe('bootstrap exportFullBackup and restoreDatabaseAndStores', () => {
       rotations: [],
       exceptions: [],
       shifts: [],
-      payCycleProfile: sampleProfile,
-      financeTemplates: [sampleFinanceTemplate],
-      monthlyConfigs: [sampleFinanceConfig],
-      monthlyEntries: [sampleFinanceEntry],
+      finance,
     };
 
     await restoreDatabaseAndStores(payload);
 
-    expect(mockFinanceDeleteAll).toHaveBeenCalled();
-    expect(mockFinanceSavePayCycleProfile).toHaveBeenCalledWith(sampleProfile);
-    expect(mockFinanceInsertManyTemplates).toHaveBeenCalledWith([sampleFinanceTemplate]);
-    expect(mockFinanceInsertManyConfigs).toHaveBeenCalledWith([sampleFinanceConfig]);
-    expect(mockFinanceInsertMonthlyEntries).toHaveBeenCalledWith([sampleFinanceEntry]);
+    expect(mockRestore).toHaveBeenCalledWith(finance);
   });
 });
-

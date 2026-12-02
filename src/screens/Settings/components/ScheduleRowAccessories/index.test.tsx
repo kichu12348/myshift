@@ -55,16 +55,16 @@ describe('ScheduleRowAccessories', () => {
 
   it('renders FinanceTemplatePreviewAccessory with active count', async () => {
     useFinanceStore.setState({
-      templates: [
+      presets: [
         {
-          id: 'ft-1',
-          name: 'Tax',
-          category: 'tax',
-          valueMode: 'percentage',
-          value: 20,
-          icon: 'percent',
-          color: '#EF4444',
-          paycheckSlot: 1,
+          id: 'preset-a-1',
+          slot: 'A',
+          name: 'Phone',
+          category: 'bill',
+          valueMode: 'fixed',
+          value: 90,
+          icon: 'wifi',
+          color: 'Sky',
           sortOrder: 1,
           isActive: true,
         },

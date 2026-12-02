@@ -16,4 +16,13 @@ export {
   WEEKDAY_FULL_NAMES,
   WEEKDAY_SHORT_NAMES,
 } from './calendar';
-export { DEFAULT_FINANCE_TEMPLATES } from './financeTemplates';
+export {
+  DEFAULT_FINANCE_ICON,
+  DEFAULT_FINANCE_PRESETS,
+  FINANCE_ICONS,
+  formatPaycheckSlotLabel,
+  formatPresetSlotLabel,
+  isFinanceIconName,
+  resolveFinanceIcon,
+  type FinanceIconName,
+} from './financePresets';

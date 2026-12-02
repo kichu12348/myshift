@@ -1,4 +1,4 @@
-import { DEFAULT_FINANCE_TEMPLATES, DEFAULT_SHIFT_TEMPLATES } from '@/constants';
+import { DEFAULT_SHIFT_TEMPLATES } from '@/constants';
 import { repositories } from '@/db';
 import {
   DEFAULT_APP_SETTINGS,
@@ -11,7 +11,7 @@ import {
   type ShiftTemplate,
   type YearMonth,
 } from '@/domain';
-import { createId, createLogger, reconcileReminders } from '@/services';
+import { createLogger, reconcileReminders } from '@/services';
 import { useRotationStore } from './rotationStore';
 import { useSettingsStore } from './settingsStore';
 import { useTemplateStore } from './templateStore';
@@ -61,22 +61,11 @@ export async function initializeStores(): Promise<void> {
     }
 
     useFinanceStore.getState().reset();
-    await useFinanceStore.getState().loadPayCycleProfile();
+    await useFinanceStore.getState().initialize();
     const financeState = useFinanceStore.getState();
-    if (financeState.status === 'error') {
-      throw new Error(financeState.error ?? 'Failed to load finance profile');
+    if (financeState.presetsStatus === 'error') {
+      throw new Error(financeState.presetsError ?? 'Failed to load finance presets');
     }
-
-    const financeTemplates = await repositories.finance.getTemplates({ includeInactive: true });
-    if (financeTemplates.length === 0) {
-      for (const tpl of DEFAULT_FINANCE_TEMPLATES) {
-        await repositories.finance.upsertTemplate({ ...tpl, id: createId() });
-      }
-    }
-    await useFinanceStore.getState().loadTemplates();
-    const templateLoad = useFinanceStore.getState();
-    if (templateLoad.status === 'error')
-      throw new Error(templateLoad.error ?? 'Failed to load finance templates');
 
     logger.info('Store initialization complete');
   } catch (err: unknown) {
@@ -125,26 +114,13 @@ export async function exportMonthlyCsv(month: YearMonth): Promise<string> {
  * exceptions, manual shifts, and finances.
  */
 export async function exportFullBackup(): Promise<string> {
-  const [
-    settings,
-    templates,
-    rotations,
-    exceptions,
-    shifts,
-    payCycleProfile,
-    financeTemplates,
-    monthlyConfigs,
-    monthlyEntries,
-  ] = await Promise.all([
+  const [settings, templates, rotations, exceptions, shifts, finance] = await Promise.all([
     repositories.settings.getOrCreate(DEFAULT_APP_SETTINGS),
     repositories.templates.getAll({ includeArchived: true }),
     repositories.rotations.getAll(),
     repositories.rotationExceptions.getAll(),
     repositories.shifts.getAll(),
-    repositories.finance.getPayCycleProfile(),
-    repositories.finance.getTemplates({ includeInactive: true }),
-    repositories.finance.getAllConfigs(),
-    repositories.finance.getAllEntries(),
+    repositories.finance.backup(),
   ]);
 
   return createBackupPayload({
@@ -153,10 +129,7 @@ export async function exportFullBackup(): Promise<string> {
     rotations,
     exceptions,
     shifts,
-    payCycleProfile,
-    financeTemplates,
-    monthlyConfigs,
-    monthlyEntries,
+    finance,
     exportedAt: Date.now(),
   });
 }
@@ -173,7 +146,6 @@ export async function restoreDatabaseAndStores(payload: BackupPayload): Promise<
   await repositories.rotationExceptions.deleteAll();
   await repositories.rotations.deleteAll();
   await repositories.templates.deleteAll();
-  await repositories.finance.deleteAll();
 
   // 2. Insert records in parent-to-child order
   await repositories.templates.insertMany(payload.templates);
@@ -182,19 +154,9 @@ export async function restoreDatabaseAndStores(payload: BackupPayload): Promise<
   await repositories.shifts.insertMany(payload.shifts);
   await repositories.settings.update(payload.settings);
 
-  // 2b. Restore finance records if present in payload
-  if (payload.payCycleProfile !== undefined) {
-    await repositories.finance.savePayCycleProfile(payload.payCycleProfile);
-  }
-  if (payload.financeTemplates !== undefined && payload.financeTemplates.length > 0) {
-    await repositories.finance.insertManyTemplates(payload.financeTemplates);
-  }
-  if (payload.monthlyConfigs !== undefined && payload.monthlyConfigs.length > 0) {
-    await repositories.finance.insertManyConfigs(payload.monthlyConfigs);
-  }
-  if (payload.monthlyEntries !== undefined && payload.monthlyEntries.length > 0) {
-    await repositories.finance.insertMonthlyEntries(payload.monthlyEntries);
-  }
+  await repositories.finance.restore(
+    payload.finance ?? { settings: null, presets: [], paychecks: [], items: [] },
+  );
 
   // 3. Re-run initializeStores to reload settings, templates, rotations, and finance into Zustand
   await initializeStores();

@@ -43,6 +43,34 @@
       "when": 1795637065518,
       "tag": "0005_wealthy_emma_frost",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1796215089721,
+      "tag": "0006_harsh_virginia_dare",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1796215111853,
+      "tag": "0007_slimy_the_enforcers",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1796220282978,
+      "tag": "0008_drop_legacy_finance",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1796220303761,
+      "tag": "0009_add_biweekly_finance",
+      "breakpoints": true
     }
   ]
 }

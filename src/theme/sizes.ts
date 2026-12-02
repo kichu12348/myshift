@@ -1,6 +1,7 @@
 import { StyleSheet } from 'react-native';
 
 export interface SizeTokens {
+  readonly flexUnit: number;
   readonly touchTarget: number;
   readonly dayMarker: number;
   readonly selectedBorder: number;
@@ -79,18 +80,10 @@ export interface SizeTokens {
   readonly onboardingStepDotHeight: number;
   readonly onboardingHeroBadgeSize: number;
   readonly miniCalBlockHeight: number;
-  readonly waterfallConnectorHeight: number;
-  readonly waterfallConnectorWidth: number;
-  readonly paidBadgeSize: number;
-  readonly heroProgressBarHeight: number;
-  readonly heroDividerWidth: number;
-  readonly inputBoxHeight: number;
-  readonly typeSegmentHeight: number;
-  readonly colorDotPreviewSize: number;
-  readonly closeButtonSize: number;
 }
 
 export const sizes: SizeTokens = {
+  flexUnit: 1,
   touchTarget: 44,
   dayMarker: 28,
   selectedBorder: 2,
@@ -169,13 +162,4 @@ export const sizes: SizeTokens = {
   onboardingStepDotHeight: 8,
   onboardingHeroBadgeSize: 56,
   miniCalBlockHeight: 38,
-  waterfallConnectorHeight: 16,
-  waterfallConnectorWidth: 2,
-  paidBadgeSize: 28,
-  heroProgressBarHeight: 4,
-  heroDividerWidth: 1,
-  inputBoxHeight: 52,
-  typeSegmentHeight: 40,
-  colorDotPreviewSize: 22,
-  closeButtonSize: 34,
 };

@@ -4,9 +4,9 @@ import { Feather, type FeatherIconName } from '@react-native-vector-icons/feathe
 import { Ionicons, type IoniconsIconName } from '@react-native-vector-icons/ionicons';
 import { AntDesign, type AntDesignIconName } from '@react-native-vector-icons/ant-design';
 import type { TextTone } from '@/components/Text';
-import { useTheme } from '@/theme';
+import { useTheme, type Theme } from '@/theme';
 
-export type IconSize = 10 | 12 | 16 | 18 | 20 | 22 | 24;
+export type IconSize = 10 | 12 | 14 | 16 | 18 | 20 | 22 | 24;
 export type IconName = FeatherIconName;
 export type IconAntName = AntDesignIconName;
 
@@ -37,6 +37,29 @@ export interface IconAntProps {
   readonly accessibilityLabel?: string | undefined;
 }
 
+function resolveIconColor(tone: TextTone, theme: Theme): string {
+  switch (tone) {
+    case 'muted':
+      return theme.colors.textMuted;
+    case 'accent':
+      return theme.colors.accent;
+    case 'danger':
+      return theme.colors.danger;
+    case 'onAccent':
+      return theme.colors.onAccent;
+    case 'warning':
+      return theme.colors.warning;
+    case 'secondary':
+      return theme.colors.secondary;
+    case 'primary':
+      return theme.colors.primary;
+    case 'success':
+      return theme.colors.success;
+    default:
+      return theme.colors.text;
+  }
+}
+
 export function Icon({
   name,
   size = 20,
@@ -46,25 +69,7 @@ export function Icon({
   accessibilityLabel,
 }: IconProps): ReactElement {
   const { theme } = useTheme();
-
-  const color =
-    explicitColor ??
-    (tone === 'muted'
-      ? theme.colors.textMuted
-      : tone === 'accent'
-        ? theme.colors.accent
-        : tone === 'danger'
-          ? theme.colors.danger
-          : tone === 'onAccent'
-            ? theme.colors.onAccent
-            : tone === 'warning'
-              ? theme.colors.warning
-              : tone === 'secondary'
-                ? theme.colors.secondary
-                : tone === 'primary'
-                  ? theme.colors.primary
-                  : theme.colors.text);
-
+  const color = explicitColor ?? resolveIconColor(tone, theme);
   const isAccessible = accessibilityLabel !== undefined && accessibilityLabel.length > 0;
 
   return (
@@ -91,23 +96,7 @@ export function IconIon({
   accessibilityLabel,
 }: IconIonProps): ReactElement {
   const { theme } = useTheme();
-
-  const color =
-    explicitColor ??
-    (tone === 'muted'
-      ? theme.colors.textMuted
-      : tone === 'accent'
-        ? theme.colors.accent
-        : tone === 'danger'
-          ? theme.colors.danger
-          : tone === 'onAccent'
-            ? theme.colors.onAccent
-            : tone === 'warning'
-              ? theme.colors.warning
-              : tone === 'secondary'
-                ? theme.colors.secondary
-                : theme.colors.text);
-
+  const color = explicitColor ?? resolveIconColor(tone, theme);
   const isAccessible = accessibilityLabel !== undefined && accessibilityLabel.length > 0;
 
   return (
@@ -134,23 +123,7 @@ export function IconAnt({
   accessibilityLabel,
 }: IconAntProps): ReactElement {
   const { theme } = useTheme();
-
-  const color =
-    explicitColor ??
-    (tone === 'muted'
-      ? theme.colors.textMuted
-      : tone === 'accent'
-        ? theme.colors.accent
-        : tone === 'danger'
-          ? theme.colors.danger
-          : tone === 'onAccent'
-            ? theme.colors.onAccent
-            : tone === 'warning'
-              ? theme.colors.warning
-              : tone === 'secondary'
-                ? theme.colors.secondary
-                : theme.colors.text);
-
+  const color = explicitColor ?? resolveIconColor(tone, theme);
   const isAccessible = accessibilityLabel !== undefined && accessibilityLabel.length > 0;
 
   return (

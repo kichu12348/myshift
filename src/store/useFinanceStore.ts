@@ -1,613 +1,506 @@
-import { DEFAULT_FINANCE_TEMPLATES } from '@/constants';
-import { create } from 'zustand';
-import {
-  DEFAULT_PAY_CYCLE_PROFILE,
-  DEFAULT_PAY_CYCLE_SETTINGS,
-  generatePayPeriodsForMonth,
-  isPaycheckSlot,
-  isPayPeriodKey,
-  isValidPayCycleSettings,
-  isPeriodOverrideMap,
-  type PaycheckViewFilter,
-  type PayCycleSettings,
-  type PayPeriodOverride,
-  cloneMonthFinanceStructure,
-  compareLocalDates,
-  isFinanceRuleType,
-  isFinanceValueMode,
-  isLocalDate,
-  populateMonthFromTemplates,
-  type FinanceTemplate,
-  type MonthlyFinanceConfig,
-  type MonthlyFinanceEntry,
-  type PayCycleProfile,
-} from '@/domain';
+import { create, type StoreApi, type UseBoundStore } from 'zustand';
+import { DEFAULT_FINANCE_PRESETS } from '@/constants';
 import { repositories } from '@/db';
+import {
+  defaultFinanceSettings,
+  getPaycheckSlotForDate,
+  isFinanceAllocationFields,
+  isLocalDate,
+  isPresetSlot,
+  normalizedName,
+  toLocalDate,
+  type FinanceAllocationFields,
+  type FinancePreset,
+  type FinanceRepository,
+  type FinanceSettings,
+  type LocalDate,
+  type Paycheck,
+  type PaycheckItem,
+  type PaycheckSlot,
+  type PresetSlot,
+} from '@/domain';
 import { createId, createLogger } from '@/services';
 import type { StoreStatus } from './types';
 
 const logger = createLogger('store:finance');
 
+export interface PaycheckItemDraft extends FinanceAllocationFields {
+  readonly id?: string | undefined;
+  readonly presetId?: string | null | undefined;
+}
+
+export interface PresetDraft extends FinanceAllocationFields {
+  readonly id?: string | undefined;
+  readonly slot: PresetSlot;
+}
+
 export interface FinanceState {
-  readonly payCycleProfile: PayCycleProfile;
-  readonly viewedMonthKey: string | null;
-  readonly activePaycheckFilter: PaycheckViewFilter;
-  readonly periodOverridesByKey: Record<string, PayPeriodOverride>;
-  readonly setActivePaycheckFilter: (filter: PaycheckViewFilter) => void;
-  readonly updatePayCycleSettings: (
-    monthKey: string,
-    patch: Partial<PayCycleSettings>,
-  ) => Promise<void>;
-  readonly setPayPeriodOverride: (periodKey: string, patch: PayPeriodOverride) => Promise<void>;
-  readonly savePaycheckPlan: (
-    monthKey: string,
-    settings: PayCycleSettings,
-    patches: Readonly<Record<string, PayPeriodOverride>>,
-  ) => Promise<void>;
-  readonly applyDefaultTemplatesToMonth: (monthKey: string) => Promise<void>;
-  readonly templates: FinanceTemplate[];
-  readonly monthlyConfigs: Record<string, MonthlyFinanceConfig>;
-  readonly monthlyEntries: Record<string, MonthlyFinanceEntry[]>;
+  readonly settings: FinanceSettings | null;
+  readonly presets: readonly FinancePreset[];
+  readonly paycheck: Paycheck | null;
+  readonly items: readonly PaycheckItem[];
   readonly status: StoreStatus;
   readonly error: string | null;
-
-  readonly loadPayCycleProfile: () => Promise<void>;
-  readonly loadTemplates: (includeInactive?: boolean) => Promise<void>;
-  readonly loadMonthData: (monthKey: string, followingMonthKey?: string) => Promise<void>;
-  readonly savePayCycleProfile: (profile: PayCycleProfile) => Promise<void>;
-  readonly setMonthDateRangeOverride: (
-    monthKey: string,
-    startDate: string | null,
-    endDate: string | null,
-  ) => Promise<void>;
-  readonly setPayPeriodDates: (
-    monthKey: string,
-    startDate: string,
-    endDate: string,
-  ) => Promise<void>;
-  readonly setManualGrossOverride: (monthKey: string, amount: number | null) => Promise<void>;
-  readonly upsertMonthlyEntry: (monthKey: string, entry: MonthlyFinanceEntry) => Promise<void>;
-  readonly deleteMonthlyEntry: (monthKey: string, id: string) => Promise<void>;
-  readonly toggleEntryPaid: (monthKey: string, id: string) => Promise<void>;
-  readonly upsertFinanceTemplate: (template: FinanceTemplate) => Promise<void>;
-  readonly deleteFinanceTemplate: (id: string) => Promise<void>;
-  readonly copyStructureFromMonth: (
-    sourceMonthKey: string,
-    targetMonthKey: string,
-  ) => Promise<void>;
-  readonly resetMonthToDefaultTemplates: (monthKey: string) => Promise<void>;
-  readonly getConfiguredMonths: () => Promise<string[]>;
+  readonly presetsStatus: StoreStatus;
+  readonly presetsError: string | null;
   readonly reset: () => void;
+  readonly initialize: (referenceDate?: LocalDate) => Promise<void>;
+  readonly ensurePaycheckLoaded: (
+    paycheckKey: LocalDate,
+    referenceDate?: LocalDate,
+  ) => Promise<void>;
+  readonly updatePaycheckAmount: (
+    paycheckKey: LocalDate,
+    amount: number,
+    makeDefault: boolean,
+  ) => Promise<void>;
+  readonly updatePaydaySetup: (
+    anchorPaydayDate: LocalDate,
+    defaultPaycheckAmount: number,
+    activePaycheckKey?: LocalDate,
+  ) => Promise<void>;
+  readonly savePaycheckItem: (
+    paycheckKey: LocalDate,
+    draft: PaycheckItemDraft,
+    repeatOnFutureSlot: boolean,
+  ) => Promise<void>;
+  readonly toggleItemPaid: (paycheckKey: LocalDate, itemId: string) => Promise<void>;
+  readonly deletePaycheckItem: (paycheckKey: LocalDate, itemId: string) => Promise<void>;
+  readonly applyPresetSlot: (paycheckKey: LocalDate, slot: PaycheckSlot) => Promise<void>;
+  readonly clearPaycheckItems: (paycheckKey: LocalDate) => Promise<void>;
+  readonly savePreset: (draft: PresetDraft) => Promise<void>;
+  readonly deletePreset: (presetId: string) => Promise<void>;
 }
 
-function replaceOverrides(
-  current: Record<string, PayPeriodOverride>,
-  monthKey: string,
-  config?: MonthlyFinanceConfig | null,
-): Record<string, PayPeriodOverride> {
-  return {
-    ...Object.fromEntries(
-      Object.entries(current).filter(([key]) => !key.startsWith(monthKey + ':')),
-    ),
-    ...config?.periodOverridesByKey,
-  };
+function nextSortOrder(rows: readonly { readonly sortOrder: number }[]): number {
+  return rows.reduce((max, row) => Math.max(max, row.sortOrder), 0) + 1;
 }
 
-export const useFinanceStore = create<FinanceState>()((set, get) => {
-  let monthRequest = 0;
-  let templateRequest = 0;
-  let profileRequest = 0;
-  let activeMonth: string | null = null;
-  let pendingWrite = Promise.resolve();
-  function serialize(write: () => Promise<void>): Promise<void> {
-    const result = pendingWrite.then(write);
-    pendingWrite = result.catch((error: unknown) =>
-      logger.error('Finance month write failed', error),
-    );
-    return result;
-  }
-
-  async function readConfig(monthKey: string): Promise<MonthlyFinanceConfig> {
-    if (!isLocalDate(monthKey + '-01')) throw new RangeError('Invalid month key');
-    return (
-      get().monthlyConfigs[monthKey] ??
-      (await repositories.finance.getMonthlyConfig(monthKey)) ?? {
-        ...DEFAULT_PAY_CYCLE_SETTINGS,
-        monthKey,
-        customStartDate: null,
-        customEndDate: null,
-        manualGrossOverride: null,
-        notes: '',
-        anchorPaydayDate: get().payCycleProfile.anchorPaydayDate,
-      }
-    );
-  }
-
-  function validatePeriods(config: MonthlyFinanceConfig) {
-    const settings = { ...DEFAULT_PAY_CYCLE_SETTINGS, ...config };
-    const profile = get().payCycleProfile;
-    return generatePayPeriodsForMonth(
-      config.monthKey,
-      settings.payFrequency,
-      settings.anchorPaydayDate,
-      profile.isConfigured ? profile.paydayDayOfMonth : 31,
-      config.periodOverridesByKey,
-    );
-  }
-  function publish(config: MonthlyFinanceConfig, entries?: MonthlyFinanceEntry[]): void {
-    const key = config.monthKey;
-    set((state) => ({
-      monthlyConfigs: { ...state.monthlyConfigs, [key]: config },
-      periodOverridesByKey: replaceOverrides(state.periodOverridesByKey, key, config),
-      ...(entries ? { monthlyEntries: { ...state.monthlyEntries, [key]: entries } } : {}),
-      ...((activeMonth === null || activeMonth === key) &&
-      state.monthlyConfigs[key]?.payFrequency !== config.payFrequency
-        ? {
-            activePaycheckFilter:
-              config.payFrequency === 'biweekly' || config.payFrequency === 'semimonthly'
-                ? 1
-                : 'all',
-          }
-        : {}),
+function itemsFromPresets(
+  presets: readonly FinancePreset[],
+  paycheckKey: LocalDate,
+  slot: PaycheckSlot,
+  id: () => string,
+): PaycheckItem[] {
+  return presets
+    .filter((preset) => preset.isActive && (preset.slot === slot || preset.slot === 'ALL'))
+    .sort((a, b) => a.sortOrder - b.sortOrder)
+    .map((preset, index) => ({
+      id: id(),
+      paycheckKey,
+      presetId: preset.id,
+      name: preset.name,
+      category: preset.category,
+      valueMode: preset.valueMode,
+      value: preset.value,
+      icon: preset.icon,
+      color: preset.color,
+      isPaid: false,
+      sortOrder: index + 1,
     }));
+}
+
+function validateAmount(amount: number): void {
+  if (!Number.isFinite(amount) || amount < 0) {
+    throw new Error('Enter a valid non-negative amount');
   }
+}
 
-  function editConfig(
-    monthKey: string,
-    edit: (current: MonthlyFinanceConfig) => MonthlyFinanceConfig,
-  ): Promise<void> {
-    return serialize(async () => {
-      const updated = edit(await readConfig(monthKey));
-      await repositories.finance.upsertMonthlyConfig(updated);
-      publish(updated);
-    });
-  }
+export function createFinanceStore(
+  repo: FinanceRepository,
+  id: () => string,
+): UseBoundStore<StoreApi<FinanceState>> {
+  return create<FinanceState>()((set, get) => {
+    let loadRequest = 0;
+    let initRequest = 0;
+    let activePaycheckKey: LocalDate | null = null;
+    let pending = Promise.resolve();
 
-  return {
-    viewedMonthKey: null,
-    activePaycheckFilter: 'all',
-    periodOverridesByKey: {},
-    setActivePaycheckFilter(filter): void {
-      if (filter !== 'all' && filter !== 1 && filter !== 2 && filter !== 3)
-        throw new RangeError('Invalid paycheck filter');
-      set({ activePaycheckFilter: filter });
-    },
-    updatePayCycleSettings(monthKey, patch): Promise<void> {
-      return editConfig(monthKey, (current) => {
-        const updated = { ...DEFAULT_PAY_CYCLE_SETTINGS, ...current, ...patch };
-        if (!isValidPayCycleSettings(updated)) throw new RangeError('Invalid pay cycle settings');
-        validatePeriods(updated);
-        return updated;
-      });
-    },
-    savePaycheckPlan(monthKey, settings, patches): Promise<void> {
-      return editConfig(monthKey, (current) => {
-        if (!isValidPayCycleSettings(settings) || !isPeriodOverrideMap(patches, monthKey))
-          throw new RangeError('Invalid paycheck settings');
-        const overrides = { ...current.periodOverridesByKey };
-        for (const [key, patch] of Object.entries(patches))
-          overrides[key] = { ...overrides[key], ...patch };
-        const updated = { ...current, ...settings, periodOverridesByKey: overrides };
-        validatePeriods(updated);
-        return updated;
-      });
-    },
-    async setPayPeriodOverride(periodKey, patch): Promise<void> {
-      if (!isPayPeriodKey(periodKey)) throw new RangeError('Invalid period key');
-      const monthKey = periodKey.slice(0, 7);
-      await editConfig(monthKey, (current) => {
-        const overrides = {
-          ...current.periodOverridesByKey,
-          [periodKey]: { ...current.periodOverridesByKey?.[periodKey], ...patch },
-        };
-        if (!isPeriodOverrideMap(overrides, monthKey))
-          throw new RangeError('Invalid pay period override');
-        const periods = validatePeriods({ ...current, periodOverridesByKey: overrides });
-        if (!periods.some((period) => period.periodKey === periodKey))
-          throw new RangeError('Paycheck does not exist in this month');
-        return { ...current, periodOverridesByKey: overrides };
-      });
-    },
-    payCycleProfile: DEFAULT_PAY_CYCLE_PROFILE,
-    templates: [],
-    monthlyConfigs: {},
-    monthlyEntries: {},
-    status: 'idle',
-    error: null,
+    function serializeWrite<T>(operation: () => Promise<T>): Promise<T> {
+      const next = pending.then(operation);
+      pending = next.then(
+        () => undefined,
+        (error: unknown) => {
+          logger.error('Finance write failed', error);
+        },
+      );
+      return next;
+    }
 
-    reset(): void {
-      monthRequest++;
-      profileRequest++;
-      templateRequest++;
-      activeMonth = null;
-      set({
-        viewedMonthKey: null,
-        activePaycheckFilter: 'all',
-        periodOverridesByKey: {},
-        payCycleProfile: DEFAULT_PAY_CYCLE_PROFILE,
-        templates: [],
-        monthlyConfigs: {},
-        monthlyEntries: {},
-        status: 'idle',
-        error: null,
-      });
-    },
+    async function ensureBaseLoaded(
+      referenceDate?: LocalDate,
+    ): Promise<{ settings: FinanceSettings; presets: readonly FinancePreset[] }> {
+      const refDate = referenceDate ?? toLocalDate(new Date());
+      const existingSettings = get().settings;
+      const settings =
+        existingSettings ?? (await repo.getOrCreateSettings(defaultFinanceSettings(refDate)));
+      const presets =
+        get().presetsStatus === 'ready'
+          ? await repo.getActivePresets()
+          : await repo.seedPresetsIfEmpty(DEFAULT_FINANCE_PRESETS);
+      return { settings, presets };
+    }
 
-    async loadPayCycleProfile(): Promise<void> {
-      const request = ++profileRequest;
-      set({ status: 'loading', error: null });
-      try {
-        const profile = await repositories.finance.getPayCycleProfile();
-        if (request !== profileRequest) return;
-        set({ payCycleProfile: profile, status: 'ready', error: null });
-      } catch (err: unknown) {
-        if (request !== profileRequest) return;
-        const message = err instanceof Error ? err.message : 'Failed to load pay cycle profile';
-        logger.error('Failed to load pay cycle profile', err);
-        set({ status: 'error', error: message });
-      }
-    },
+    return {
+      settings: null,
+      presets: [],
+      paycheck: null,
+      items: [],
+      status: 'idle',
+      error: null,
+      presetsStatus: 'idle',
+      presetsError: null,
 
-    async loadTemplates(includeInactive?: boolean): Promise<void> {
-      const request = ++templateRequest;
-      set({ status: 'loading', error: null });
-      try {
-        const templates = await repositories.finance.getTemplates(
-          includeInactive !== undefined ? { includeInactive } : undefined,
-        );
-        if (request === templateRequest) set({ templates, status: 'ready', error: null });
-      } catch (err: unknown) {
-        if (request !== templateRequest) return;
-        logger.error('Failed to load finance templates', err);
+      reset(): void {
+        loadRequest += 1;
+        initRequest += 1;
+        activePaycheckKey = null;
         set({
-          status: 'error',
-          error: err instanceof Error ? err.message : 'Failed to load templates',
+          settings: null,
+          presets: [],
+          paycheck: null,
+          items: [],
+          status: 'idle',
+          error: null,
+          presetsStatus: 'idle',
+          presetsError: null,
         });
-      }
-    },
+      },
 
-    async loadMonthData(monthKey: string, followingMonthKey?: string): Promise<void> {
-      const request = ++monthRequest;
-      const before = get();
-      set({ status: 'loading', error: null });
-      try {
-        const [config, entries, following] = await Promise.all([
-          repositories.finance.getMonthlyConfig(monthKey),
-          repositories.finance.getMonthlyEntries(monthKey),
-          followingMonthKey ? repositories.finance.getMonthlyConfig(followingMonthKey) : null,
-        ]);
-        if (request !== monthRequest) return;
-        const previousMonth = activeMonth;
-        activeMonth = monthKey;
-        set((state) => {
-          const current = state.monthlyConfigs[monthKey];
-          const effective = current !== before.monthlyConfigs[monthKey] ? current : config;
-          const configs = { ...state.monthlyConfigs };
-          if (
-            followingMonthKey &&
-            before.monthlyConfigs[followingMonthKey] === state.monthlyConfigs[followingMonthKey]
-          ) {
-            if (following?.monthKey === followingMonthKey) configs[followingMonthKey] = following;
-            else delete configs[followingMonthKey];
+      async initialize(referenceDate?: LocalDate): Promise<void> {
+        const token = ++initRequest;
+        set({ presetsStatus: 'loading', presetsError: null });
+        try {
+          await pending;
+          const refDate = referenceDate ?? toLocalDate(new Date());
+          const [settings, presets] = await Promise.all([
+            repo.getOrCreateSettings(defaultFinanceSettings(refDate)),
+            repo.seedPresetsIfEmpty(DEFAULT_FINANCE_PRESETS),
+          ]);
+          if (token === initRequest) {
+            set({ settings, presets, presetsStatus: 'ready', presetsError: null });
           }
-          if (effective) configs[monthKey] = effective;
-          else delete configs[monthKey];
-          const isMulti =
-            effective?.payFrequency === 'biweekly' || effective?.payFrequency === 'semimonthly';
-          return {
-            viewedMonthKey: monthKey,
-            monthlyConfigs: configs,
-            periodOverridesByKey: replaceOverrides(state.periodOverridesByKey, monthKey, effective),
-            monthlyEntries:
-              state.monthlyEntries[monthKey] === before.monthlyEntries[monthKey]
-                ? { ...state.monthlyEntries, [monthKey]: entries }
-                : state.monthlyEntries,
-            activePaycheckFilter:
-              previousMonth !== monthKey || current?.payFrequency !== effective?.payFrequency
-                ? isMulti
-                  ? 1
-                  : 'all'
-                : state.activePaycheckFilter,
-            status: 'ready',
-            error: null,
+        } catch (error: unknown) {
+          logger.error('Failed to initialize finance store', error);
+          if (token === initRequest) {
+            set({
+              presetsStatus: 'error',
+              presetsError: error instanceof Error ? error.message : 'Could not load finance data',
+            });
+          }
+        }
+      },
+
+      async ensurePaycheckLoaded(paycheckKey: LocalDate, referenceDate?: LocalDate): Promise<void> {
+        const token = ++loadRequest;
+        activePaycheckKey = paycheckKey;
+        set({ status: 'loading', error: null });
+
+        try {
+          if (!isLocalDate(paycheckKey)) {
+            throw new Error(`Invalid paycheck date: ${String(paycheckKey)}`);
+          }
+          await pending;
+          const { settings, presets } = await ensureBaseLoaded(referenceDate);
+          let loaded = await repo.getPaycheck(paycheckKey);
+
+          if (loaded === null || !loaded.paycheck.isInitialized) {
+            const slot = getPaycheckSlotForDate(settings.anchorPaydayDate, paycheckKey);
+            const paycheck: Paycheck = {
+              paycheckKey,
+              slot,
+              amount: settings.defaultPaycheckAmount,
+              isCustomAmount: false,
+              isInitialized: true,
+            };
+            const materializedItems = itemsFromPresets(presets, paycheckKey, slot, id);
+            loaded = await repo.saveNewPaycheck(paycheck, materializedItems);
+          }
+
+          if (token === loadRequest && activePaycheckKey === paycheckKey) {
+            set({
+              settings,
+              presets,
+              presetsStatus: 'ready',
+              presetsError: null,
+              paycheck: loaded.paycheck,
+              items: loaded.items,
+              status: 'ready',
+              error: null,
+            });
+          }
+        } catch (error: unknown) {
+          logger.error('Failed to load paycheck', error);
+          if (token === loadRequest) {
+            set({
+              status: 'error',
+              error: error instanceof Error ? error.message : 'Could not load paycheck',
+            });
+          }
+        }
+      },
+
+      updatePaycheckAmount(
+        paycheckKey: LocalDate,
+        amount: number,
+        makeDefault: boolean,
+      ): Promise<void> {
+        return serializeWrite(async () => {
+          validateAmount(amount);
+          const { settings } = await ensureBaseLoaded();
+          const loaded = await repo.getPaycheck(paycheckKey);
+          if (loaded === null) {
+            throw new Error(`Paycheck ${paycheckKey} is not loaded`);
+          }
+
+          const updatedPaycheck: Paycheck = {
+            ...loaded.paycheck,
+            amount,
+            isCustomAmount: !makeDefault,
           };
+          await repo.updatePaycheck(updatedPaycheck);
+
+          let nextSettings = settings;
+          if (makeDefault) {
+            nextSettings = { ...settings, defaultPaycheckAmount: amount };
+            await repo.updateSettings(nextSettings);
+            await repo.updateFutureUncustomizedPaycheckAmounts(paycheckKey, amount);
+          }
+
+          if (get().paycheck?.paycheckKey === paycheckKey) {
+            set({
+              paycheck: updatedPaycheck,
+              settings: nextSettings,
+              status: 'ready',
+              error: null,
+            });
+          } else {
+            set({ settings: nextSettings });
+          }
         });
-      } catch (err: unknown) {
-        if (request !== monthRequest) return;
-        logger.error('Failed to load finance month ' + monthKey, err);
-        set({
-          status: 'error',
-          error: err instanceof Error ? err.message : 'Failed to load finance month',
-        });
-      }
-    },
+      },
 
-    async savePayCycleProfile(profile: PayCycleProfile): Promise<void> {
-      if (profile.paydayDayOfMonth < 1 || profile.paydayDayOfMonth > 31) {
-        throw new Error(
-          `paydayDayOfMonth must be between 1 and 31, got ${profile.paydayDayOfMonth}`,
-        );
-      }
-      if (profile.cycleLengthDays < 1) {
-        throw new Error(`cycleLengthDays must be at least 1, got ${profile.cycleLengthDays}`);
-      }
+      updatePaydaySetup(
+        anchorPaydayDate: LocalDate,
+        defaultPaycheckAmount: number,
+        activeKey?: LocalDate,
+      ): Promise<void> {
+        return serializeWrite(async () => {
+          if (!isLocalDate(anchorPaydayDate)) {
+            throw new Error(`Invalid payday date: ${String(anchorPaydayDate)}`);
+          }
+          validateAmount(defaultPaycheckAmount);
 
-      try {
-        await repositories.finance.savePayCycleProfile(profile);
-        set({ payCycleProfile: profile });
-      } catch (err: unknown) {
-        logger.error('Failed to save pay cycle profile', err);
-        throw err;
-      }
-    },
-
-    async setMonthDateRangeOverride(
-      monthKey: string,
-      startDate: string | null,
-      endDate: string | null,
-    ): Promise<void> {
-      if (startDate !== null && !isLocalDate(startDate)) {
-        throw new Error(`Invalid customStartDate: ${startDate}`);
-      }
-      if (endDate !== null && !isLocalDate(endDate)) {
-        throw new Error(`Invalid customEndDate: ${endDate}`);
-      }
-      if (startDate !== null && endDate !== null && compareLocalDates(startDate, endDate) > 0) {
-        throw new Error(
-          `customStartDate (${startDate}) cannot be after customEndDate (${endDate})`,
-        );
-      }
-
-      await editConfig(monthKey, (current) => ({
-        ...current,
-        customStartDate: startDate,
-        customEndDate: endDate,
-      }));
-    },
-
-    async setPayPeriodDates(monthKey: string, startDate: string, endDate: string): Promise<void> {
-      if (!isLocalDate(startDate)) {
-        throw new Error(`Invalid periodStartDate: ${startDate}`);
-      }
-      if (!isLocalDate(endDate)) {
-        throw new Error(`Invalid periodEndDate: ${endDate}`);
-      }
-      if (compareLocalDates(startDate, endDate) > 0) {
-        throw new Error(
-          `periodStartDate (${startDate}) cannot be after periodEndDate (${endDate})`,
-        );
-      }
-
-      await editConfig(monthKey, (current) => ({
-        ...current,
-        customStartDate: startDate,
-        customEndDate: endDate,
-        periodStartDate: startDate,
-        periodEndDate: endDate,
-      }));
-    },
-
-    async setManualGrossOverride(monthKey: string, amount: number | null): Promise<void> {
-      if (amount !== null && (!Number.isFinite(amount) || amount < 0)) {
-        throw new Error('manualGrossOverride must be null or a non-negative number');
-      }
-
-      await editConfig(monthKey, (current) => ({
-        ...current,
-        manualGrossOverride: amount !== null ? Math.round(amount * 100) / 100 : null,
-      }));
-    },
-
-    async upsertMonthlyEntry(monthKey: string, entry: MonthlyFinanceEntry): Promise<void> {
-      if (!isPaycheckSlot(entry.paycheckSlot)) throw new RangeError('Invalid paycheck slot');
-      if (!entry.name || entry.name.trim().length === 0) {
-        throw new Error('Monthly finance entry name cannot be empty');
-      }
-      if (!Number.isFinite(entry.value) || entry.value < 0) {
-        throw new Error('Monthly finance entry value must be a non-negative number');
-      }
-      if (!isFinanceRuleType(entry.category)) {
-        throw new Error(`Invalid finance rule category: ${String(entry.category)}`);
-      }
-      if (!isFinanceValueMode(entry.valueMode)) {
-        throw new Error(`Invalid finance value mode: ${String(entry.valueMode)}`);
-      }
-
-      const normalizedEntry: MonthlyFinanceEntry = {
-        ...entry,
-        monthKey,
-        name: entry.name.trim(),
-      };
-
-      try {
-        await repositories.finance.upsertMonthlyEntry(normalizedEntry);
-        set((state) => {
-          const currentList = state.monthlyEntries[monthKey] ?? EMPTY_ENTRIES;
-          const index = currentList.findIndex((item) => item.id === normalizedEntry.id);
-          const updatedList =
-            index >= 0
-              ? currentList.map((item) => (item.id === normalizedEntry.id ? normalizedEntry : item))
-              : [...currentList, normalizedEntry];
-
-          updatedList.sort((a, b) => a.sortOrder - b.sortOrder);
-
-          return {
-            monthlyEntries: {
-              ...state.monthlyEntries,
-              [monthKey]: updatedList,
-            },
+          const nextSettings: FinanceSettings = {
+            id: 'default',
+            anchorPaydayDate,
+            defaultPaycheckAmount,
           };
-        });
-      } catch (err: unknown) {
-        logger.error(`Failed to upsert monthly entry ${entry.id}`, err);
-        throw err;
-      }
-    },
+          await repo.updateSettings(nextSettings);
 
-    async deleteMonthlyEntry(monthKey: string, id: string): Promise<void> {
-      try {
-        await repositories.finance.deleteMonthlyEntry(id);
-        set((state) => {
-          const currentList = state.monthlyEntries[monthKey] ?? [];
-          return {
-            monthlyEntries: {
-              ...state.monthlyEntries,
-              [monthKey]: currentList.filter((item) => item.id !== id),
-            },
+          const fromKey = activeKey ?? anchorPaydayDate;
+          await repo.reanchorFuturePaychecks(anchorPaydayDate, fromKey);
+          await repo.updateFutureUncustomizedPaycheckAmounts(fromKey, defaultPaycheckAmount);
+
+          const current = get().paycheck;
+          if (current !== null && current.paycheckKey >= fromKey) {
+            const updatedSlot = getPaycheckSlotForDate(anchorPaydayDate, current.paycheckKey);
+            const updatedPaycheck: Paycheck = {
+              ...current,
+              slot: updatedSlot,
+              amount: current.isCustomAmount ? current.amount : defaultPaycheckAmount,
+            };
+            await repo.updatePaycheck(updatedPaycheck);
+            set({ settings: nextSettings, paycheck: updatedPaycheck });
+            return;
+          }
+
+          set({ settings: nextSettings });
+        });
+      },
+
+      savePaycheckItem(
+        paycheckKey: LocalDate,
+        draft: PaycheckItemDraft,
+        repeatOnFutureSlot: boolean,
+      ): Promise<void> {
+        return serializeWrite(async () => {
+          const trimmedDraft: PaycheckItemDraft = { ...draft, name: draft.name.trim() };
+          if (!isFinanceAllocationFields(trimmedDraft)) {
+            throw new Error('Enter a valid name and amount');
+          }
+
+          const { presets } = await ensureBaseLoaded();
+          const loaded = await repo.getPaycheck(paycheckKey);
+          if (loaded === null) {
+            throw new Error(`Paycheck ${paycheckKey} is not loaded`);
+          }
+
+          const existingItem =
+            trimmedDraft.id !== undefined
+              ? loaded.items.find((item) => item.id === trimmedDraft.id)
+              : undefined;
+
+          let savedPresetId: string | null = null;
+          let nextPresets = presets;
+
+          if (repeatOnFutureSlot) {
+            const linkedPreset =
+              trimmedDraft.presetId !== null && trimmedDraft.presetId !== undefined
+                ? presets.find((p) => p.id === trimmedDraft.presetId)
+                : undefined;
+            const targetSlot: PresetSlot =
+              linkedPreset?.slot === 'ALL' ? 'ALL' : loaded.paycheck.slot;
+            const matchedByName = presets.find(
+              (p) =>
+                p.slot === targetSlot &&
+                normalizedName(p.name) === normalizedName(trimmedDraft.name),
+            );
+            const presetId = linkedPreset?.id ?? matchedByName?.id ?? id();
+            const isNewlyLinked = linkedPreset === undefined || existingItem?.presetId !== presetId;
+
+            const savedPreset = await repo.upsertPreset({
+              id: presetId,
+              slot: targetSlot,
+              name: trimmedDraft.name,
+              category: trimmedDraft.category,
+              valueMode: trimmedDraft.valueMode,
+              value: trimmedDraft.value,
+              icon: trimmedDraft.icon,
+              color: trimmedDraft.color,
+              sortOrder: linkedPreset?.sortOrder ?? matchedByName?.sortOrder ?? nextSortOrder(presets),
+              isActive: true,
+            });
+            savedPresetId = savedPreset.id;
+            await repo.syncPresetToFuturePaychecks(savedPreset, paycheckKey, id, isNewlyLinked);
+            nextPresets = await repo.getActivePresets();
+          }
+
+          const itemToSave: PaycheckItem = {
+            id: existingItem?.id ?? trimmedDraft.id ?? id(),
+            paycheckKey,
+            presetId: savedPresetId,
+            name: trimmedDraft.name,
+            category: trimmedDraft.category,
+            valueMode: trimmedDraft.valueMode,
+            value: trimmedDraft.value,
+            icon: trimmedDraft.icon,
+            color: trimmedDraft.color,
+            isPaid: existingItem?.isPaid ?? false,
+            sortOrder: existingItem?.sortOrder ?? nextSortOrder(loaded.items),
           };
+          await repo.upsertItem(itemToSave);
+
+          const refreshed = await repo.getPaycheck(paycheckKey);
+          if (get().paycheck?.paycheckKey === paycheckKey && refreshed !== null) {
+            set({ presets: nextPresets, items: refreshed.items, status: 'ready', error: null });
+          } else {
+            set({ presets: nextPresets });
+          }
         });
-      } catch (err: unknown) {
-        logger.error(`Failed to delete monthly entry ${id}`, err);
-        throw err;
-      }
-    },
+      },
 
-    async toggleEntryPaid(monthKey: string, id: string): Promise<void> {
-      const currentList = get().monthlyEntries[monthKey] ?? [];
-      const target = currentList.find((item) => item.id === id);
-      if (!target) {
-        return;
-      }
+      toggleItemPaid(paycheckKey: LocalDate, itemId: string): Promise<void> {
+        return serializeWrite(async () => {
+          const loaded = await repo.getPaycheck(paycheckKey);
+          const target = loaded?.items.find((item) => item.id === itemId);
+          if (target === undefined) {
+            throw new Error('Bill not found on paycheck');
+          }
+          const nextPaid = !target.isPaid;
+          await repo.setItemPaid(itemId, nextPaid);
 
-      const nextPaid = !target.isPaid;
-      try {
-        await repositories.finance.setEntryPaid(id, nextPaid);
-        set((state) => {
-          const list = state.monthlyEntries[monthKey] ?? [];
-          return {
-            monthlyEntries: {
-              ...state.monthlyEntries,
-              [monthKey]: list.map((item) =>
-                item.id === id ? { ...item, isPaid: nextPaid } : item,
+          if (get().paycheck?.paycheckKey === paycheckKey) {
+            set((state) => ({
+              items: state.items.map((item) =>
+                item.id === itemId ? { ...item, isPaid: nextPaid } : item,
               ),
-            },
-          };
-        });
-      } catch (err: unknown) {
-        logger.error(`Failed to toggle paid status for entry ${id}`, err);
-        throw err;
-      }
-    },
-
-    async upsertFinanceTemplate(template: FinanceTemplate): Promise<void> {
-      if (!isPaycheckSlot(template.paycheckSlot)) throw new RangeError('Invalid paycheck slot');
-      if (!template.name || template.name.trim().length === 0) {
-        throw new Error('Finance template name cannot be empty');
-      }
-      if (!Number.isFinite(template.value) || template.value < 0) {
-        throw new Error('Finance template value must be a non-negative number');
-      }
-      if (!isFinanceRuleType(template.category)) {
-        throw new Error(`Invalid finance rule category: ${String(template.category)}`);
-      }
-      if (!isFinanceValueMode(template.valueMode)) {
-        throw new Error(`Invalid finance value mode: ${String(template.valueMode)}`);
-      }
-
-      const normalizedTemplate: FinanceTemplate = {
-        ...template,
-        name: template.name.trim(),
-      };
-
-      try {
-        await repositories.finance.upsertTemplate(normalizedTemplate);
-        set((state) => {
-          const index = state.templates.findIndex((item) => item.id === normalizedTemplate.id);
-          const updatedList =
-            index >= 0
-              ? state.templates.map((item) =>
-                  item.id === normalizedTemplate.id ? normalizedTemplate : item,
-                )
-              : [...state.templates, normalizedTemplate];
-
-          updatedList.sort((a, b) => a.sortOrder - b.sortOrder);
-          return { templates: updatedList };
-        });
-      } catch (err: unknown) {
-        logger.error(`Failed to upsert finance template ${template.id}`, err);
-        throw err;
-      }
-    },
-
-    async deleteFinanceTemplate(id: string): Promise<void> {
-      try {
-        await repositories.finance.deleteTemplate(id);
-        set((state) => ({
-          templates: state.templates.filter((item) => item.id !== id),
-        }));
-      } catch (err: unknown) {
-        logger.error(`Failed to delete finance template ${id}`, err);
-        throw err;
-      }
-    },
-
-    async copyStructureFromMonth(sourceMonthKey: string, targetMonthKey: string): Promise<void> {
-      await serialize(async () => {
-        if (!isLocalDate(targetMonthKey + '-01')) throw new RangeError('Invalid target month');
-        const source = await readConfig(sourceMonthKey);
-        const entries =
-          get().monthlyEntries[sourceMonthKey] ??
-          (await repositories.finance.getMonthlyEntries(sourceMonthKey));
-        const cloned = cloneMonthFinanceStructure(entries, targetMonthKey, createId, source);
-        await repositories.finance.replaceMonthStructure(cloned.config, cloned.entries);
-        publish(cloned.config, cloned.entries);
-      });
-    },
-
-    async applyDefaultTemplatesToMonth(monthKey): Promise<void> {
-      await serialize(async () => {
-        const current = await readConfig(monthKey);
-        const templates = await repositories.finance.getTemplates({ includeInactive: true });
-        const source = templates.length
-          ? templates
-          : DEFAULT_FINANCE_TEMPLATES.map((template, index) => ({
-              ...template,
-              id: 'default-tpl-' + (index + 1),
             }));
-        const entries = populateMonthFromTemplates(source, monthKey, createId);
-        const overrides = Object.fromEntries(
-          Object.entries(current.periodOverridesByKey ?? {}).map(
-            ([key, override]) => [key, { ...override, manualGrossOverride: null }] as const,
-          ),
-        );
-        const config = { ...current, manualGrossOverride: null, periodOverridesByKey: overrides };
-        await repositories.finance.replaceMonthStructure(config, entries);
-        publish(config, entries);
-      });
-    },
+          }
+        });
+      },
 
-    resetMonthToDefaultTemplates(monthKey): Promise<void> {
-      return get().applyDefaultTemplatesToMonth(monthKey);
-    },
+      deletePaycheckItem(paycheckKey: LocalDate, itemId: string): Promise<void> {
+        return serializeWrite(async () => {
+          await repo.deleteItem(itemId);
+          if (get().paycheck?.paycheckKey === paycheckKey) {
+            set((state) => ({
+              items: state.items.filter((item) => item.id !== itemId),
+            }));
+          }
+        });
+      },
 
-    async getConfiguredMonths(): Promise<string[]> {
-      try {
-        return await repositories.finance.getConfiguredMonths();
-      } catch (err: unknown) {
-        logger.error('Failed to get configured months', err);
-        return Object.keys(get().monthlyEntries);
-      }
-    },
-  };
-});
+      applyPresetSlot(paycheckKey: LocalDate, slot: PaycheckSlot): Promise<void> {
+        return serializeWrite(async () => {
+          const { presets } = await ensureBaseLoaded();
+          const loaded = await repo.getPaycheck(paycheckKey);
+          if (loaded === null) {
+            throw new Error(`Paycheck ${paycheckKey} is not loaded`);
+          }
+          const nextItems = itemsFromPresets(presets, paycheckKey, slot, id);
+          await repo.replacePaycheckItems(paycheckKey, nextItems);
 
-export const selectPayCycleProfile = (state: FinanceState): PayCycleProfile =>
-  state.payCycleProfile;
+          if (get().paycheck?.paycheckKey === paycheckKey) {
+            set({ items: nextItems });
+          }
+        });
+      },
 
-export const selectFinanceTemplates = (state: FinanceState): FinanceTemplate[] => state.templates;
+      clearPaycheckItems(paycheckKey: LocalDate): Promise<void> {
+        return serializeWrite(async () => {
+          await repo.replacePaycheckItems(paycheckKey, []);
+          if (get().paycheck?.paycheckKey === paycheckKey) {
+            set({ items: [] });
+          }
+        });
+      },
 
-export const selectMonthlyConfig =
-  (monthKey: string) =>
-  (state: FinanceState): MonthlyFinanceConfig | undefined =>
-    state.monthlyConfigs[monthKey];
+      savePreset(draft: PresetDraft): Promise<void> {
+        return serializeWrite(async () => {
+          const trimmedDraft: PresetDraft = { ...draft, name: draft.name.trim() };
+          if (!isFinanceAllocationFields(trimmedDraft) || !isPresetSlot(trimmedDraft.slot)) {
+            throw new Error('Enter a valid preset name and amount');
+          }
+          const { presets } = await ensureBaseLoaded();
+          const existing =
+            trimmedDraft.id !== undefined ? presets.find((p) => p.id === trimmedDraft.id) : undefined;
 
-const EMPTY_ENTRIES: MonthlyFinanceEntry[] = [];
+          await repo.upsertPreset({
+            id: existing?.id ?? trimmedDraft.id ?? id(),
+            slot: trimmedDraft.slot,
+            name: trimmedDraft.name,
+            category: trimmedDraft.category,
+            valueMode: trimmedDraft.valueMode,
+            value: trimmedDraft.value,
+            icon: trimmedDraft.icon,
+            color: trimmedDraft.color,
+            sortOrder: existing?.sortOrder ?? nextSortOrder(presets),
+            isActive: true,
+          });
+          const nextPresets = await repo.getActivePresets();
+          set({ presets: nextPresets, presetsStatus: 'ready', presetsError: null });
+        });
+      },
 
-export const selectMonthlyEntries =
-  (monthKey: string) =>
-  (state: FinanceState): MonthlyFinanceEntry[] =>
-    state.monthlyEntries[monthKey] ?? [];
+      deletePreset(presetId: string): Promise<void> {
+        return serializeWrite(async () => {
+          await repo.deactivatePreset(presetId);
+          set((state) => ({
+            presets: state.presets.filter((preset) => preset.id !== presetId),
+          }));
+        });
+      },
+    };
+  });
+}
 
+export const useFinanceStore = createFinanceStore(repositories.finance, createId);
+
+export const selectFinanceSettings = (state: FinanceState): FinanceSettings | null =>
+  state.settings;
+export const selectFinancePresets = (state: FinanceState): readonly FinancePreset[] => state.presets;
+export const selectCurrentPaycheck = (state: FinanceState): Paycheck | null => state.paycheck;
+export const selectPaycheckItems = (state: FinanceState): readonly PaycheckItem[] => state.items;
 export const selectFinanceStatus = (state: FinanceState): StoreStatus => state.status;
-
 export const selectFinanceError = (state: FinanceState): string | null => state.error;

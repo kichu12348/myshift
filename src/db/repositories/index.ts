@@ -11,13 +11,7 @@ import {
   createScheduledReminderRepository,
   mapRowToScheduledReminder,
 } from './scheduledReminderRepository';
-import {
-  createFinanceRepository,
-  mapRowToFinanceTemplate,
-  mapRowToMonthlyFinanceConfig,
-  mapRowToMonthlyFinanceEntry,
-  mapRowToPayCycleProfile,
-} from './financeRepository';
+import { createFinanceRepository } from './financeRepository';
 
 export {
   createShiftTemplateRepository,
@@ -33,10 +27,6 @@ export {
   createScheduledReminderRepository,
   mapRowToScheduledReminder,
   createFinanceRepository,
-  mapRowToFinanceTemplate,
-  mapRowToMonthlyFinanceConfig,
-  mapRowToMonthlyFinanceEntry,
-  mapRowToPayCycleProfile,
 };
 
 export const repositories = {

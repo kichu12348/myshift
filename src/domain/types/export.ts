@@ -2,12 +2,7 @@ import type { AppSettings } from './settings';
 import type { ShiftTemplate } from './template';
 import type { Rotation, RotationException } from './rotation';
 import type { Shift } from './shift';
-import type {
-  FinanceTemplate,
-  MonthlyFinanceConfig,
-  MonthlyFinanceEntry,
-  PayCycleProfile,
-} from './finance';
+import type { FinanceBackup } from './finance';
 
 export interface BackupPayload {
   readonly version: 1;
@@ -17,10 +12,7 @@ export interface BackupPayload {
   readonly rotations: ReadonlyArray<Rotation>;
   readonly exceptions: ReadonlyArray<RotationException>;
   readonly shifts: ReadonlyArray<Shift>;
-  readonly payCycleProfile?: PayCycleProfile | undefined;
-  readonly financeTemplates?: ReadonlyArray<FinanceTemplate> | undefined;
-  readonly monthlyConfigs?: ReadonlyArray<MonthlyFinanceConfig> | undefined;
-  readonly monthlyEntries?: ReadonlyArray<MonthlyFinanceEntry> | undefined;
+  readonly finance?: FinanceBackup;
 }
 
 export interface CreateBackupData {
@@ -30,8 +22,5 @@ export interface CreateBackupData {
   readonly exceptions: ReadonlyArray<RotationException>;
   readonly shifts: ReadonlyArray<Shift>;
   readonly exportedAt: number;
-  readonly payCycleProfile?: PayCycleProfile | undefined;
-  readonly financeTemplates?: ReadonlyArray<FinanceTemplate> | undefined;
-  readonly monthlyConfigs?: ReadonlyArray<MonthlyFinanceConfig> | undefined;
-  readonly monthlyEntries?: ReadonlyArray<MonthlyFinanceEntry> | undefined;
+  readonly finance?: FinanceBackup;
 }

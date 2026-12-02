@@ -7,4 +7,3 @@ export function formatCurrency(amount: number): string {
   const withCommas = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
   return `${isNegative ? '-' : ''}$${withCommas}.${decimal}`;
 }
-

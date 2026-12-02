@@ -144,14 +144,14 @@ export function RestoreBackupSheet({
                 <Text variant="caption">• Rotations: {parsedPayload.rotations.length}</Text>
                 <Text variant="caption">• Exceptions: {parsedPayload.exceptions.length}</Text>
                 <Text variant="caption">• Shifts: {parsedPayload.shifts.length}</Text>
-                {parsedPayload.financeTemplates !== undefined ? (
+                {parsedPayload.finance !== undefined ? (
                   <Text variant="caption">
-                    • Finance Templates: {parsedPayload.financeTemplates.length}
+                    • Finance Presets: {parsedPayload.finance.presets.length}
                   </Text>
                 ) : null}
-                {parsedPayload.monthlyEntries !== undefined ? (
+                {parsedPayload.finance !== undefined ? (
                   <Text variant="caption">
-                    • Finance Entries: {parsedPayload.monthlyEntries.length}
+                    • Finance Bills: {parsedPayload.finance.items.length}
                   </Text>
                 ) : null}
               </View>

@@ -95,39 +95,54 @@ describe('RestoreBackupSheet', () => {
     expect(onRestore).not.toHaveBeenCalled();
   });
 
-  it('displays finance templates and entries count in summary when present', async () => {
+  it('displays finance presets and bills count in summary when present', async () => {
     const backupWithFinances: CreateBackupData = {
       ...sampleBackupData,
-      financeTemplates: [
-        {
-          id: 'ft-1',
-          name: 'Tax',
-          category: 'tax',
-          valueMode: 'percentage',
-          value: 20,
-          icon: 'percent',
-          color: '#EF4444',
-          paycheckSlot: 1,
-          sortOrder: 1,
-          isActive: true,
+      finance: {
+        settings: {
+          id: 'default',
+          anchorPaydayDate: '2026-11-06',
+          defaultPaycheckAmount: 2500,
         },
-      ],
-      monthlyEntries: [
-        {
-          id: 'fe-1',
-          monthKey: '2026-11',
-          templateId: 'ft-1',
-          name: 'Tax',
-          category: 'tax',
-          valueMode: 'percentage',
-          value: 20,
-          icon: 'percent',
-          color: '#EF4444',
-          paycheckSlot: 1,
-          sortOrder: 1,
-          isPaid: true,
-        },
-      ],
+        presets: [
+          {
+            id: 'fp-1',
+            slot: 'A',
+            name: 'Phone',
+            category: 'bill',
+            valueMode: 'fixed',
+            value: 90,
+            icon: 'wifi',
+            color: 'Sky',
+            sortOrder: 1,
+            isActive: true,
+          },
+        ],
+        paychecks: [
+          {
+            paycheckKey: '2026-11-06',
+            slot: 'A',
+            amount: 2500,
+            isCustomAmount: false,
+            isInitialized: true,
+          },
+        ],
+        items: [
+          {
+            id: 'fi-1',
+            paycheckKey: '2026-11-06',
+            presetId: 'fp-1',
+            name: 'Phone',
+            category: 'bill',
+            valueMode: 'fixed',
+            value: 90,
+            icon: 'wifi',
+            color: 'Sky',
+            isPaid: true,
+            sortOrder: 1,
+          },
+        ],
+      },
     };
 
     const json = createBackupPayload(backupWithFinances);
@@ -145,7 +160,7 @@ describe('RestoreBackupSheet', () => {
     await fireEvent.press(validateButton);
 
     expect(screen.getByText('Backup Summary')).toBeTruthy();
-    expect(screen.getByText('• Finance Templates: 1')).toBeTruthy();
-    expect(screen.getByText('• Finance Entries: 1')).toBeTruthy();
+    expect(screen.getByText('• Finance Presets: 1')).toBeTruthy();
+    expect(screen.getByText('• Finance Bills: 1')).toBeTruthy();
   });
 });

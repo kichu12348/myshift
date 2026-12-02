@@ -2,7 +2,7 @@ import { useMemo, type ReactElement } from 'react';
 import { View } from 'react-native';
 import { Text } from '@/components/Text';
 import {
-  selectFinanceTemplates,
+  selectFinancePresets,
   selectRotations,
   selectTemplates,
   useFinanceStore,
@@ -12,15 +12,15 @@ import {
 import { makeStyles } from '@/theme';
 
 export function FinanceTemplatePreviewAccessory(): ReactElement {
-  const templates = useFinanceStore(selectFinanceTemplates);
+  const presets = useFinanceStore(selectFinancePresets);
   const styles = useStyles();
 
-  const activeTemplates = templates.filter((t) => t.isActive);
+  const activePresets = presets.filter((p) => p.isActive);
 
   return (
     <View style={styles.templatePreviewContainer}>
       <Text variant="bodySmall" tone="muted" tabularNums>
-        {`${activeTemplates.length} active`}
+        {`${activePresets.length} active`}
       </Text>
     </View>
   );

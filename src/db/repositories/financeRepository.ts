@@ -1,408 +1,418 @@
-import { asc, eq, getTableColumns, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, gte } from 'drizzle-orm';
 import {
-  DEFAULT_APP_SETTINGS,
-  DEFAULT_PAY_CYCLE_SETTINGS,
-  isPayFrequency,
-  isValidPayCycleSettings,
-  isPeriodOverrideMap,
-  isPaycheckSlot,
-  isLocalDate,
-  DEFAULT_PAY_CYCLE_PROFILE,
-  isFinanceRuleType,
-  isFinanceValueMode,
-  isPayCycleLengthUnit,
+  getPaycheckSlotForDate,
+  isFinanceBackup,
+  isFinancePreset,
+  isFinanceSettings,
+  isPaycheck,
+  isPaycheckItem,
+  normalizedName,
+  type FinanceBackup,
+  type FinancePreset,
   type FinanceRepository,
-  type FinanceTemplate,
-  type MonthlyFinanceConfig,
-  type MonthlyFinanceEntry,
-  type PayCycleProfile,
+  type FinanceSettings,
+  type LoadedPaycheck,
+  type LocalDate,
+  type Paycheck,
+  type PaycheckItem,
 } from '@/domain';
-import { DataIntegrityError } from '../errors';
 import type { AppDatabase } from '../client';
-import {
-  financeTemplates,
-  monthlyFinanceConfigs,
-  monthlyFinanceEntries,
-  settings,
-} from '../schema';
-import { validateHexColor, validateNullableLocalDate } from './validation';
+import { DataIntegrityError } from '../errors';
+import { financePaycheckItems, financePaychecks, financePresets, financeSettings } from '../schema';
 
-type FinanceTemplateRow = typeof financeTemplates.$inferSelect;
-type MonthlyFinanceConfigRow = typeof monthlyFinanceConfigs.$inferSelect;
-type MonthlyFinanceEntryRow = typeof monthlyFinanceEntries.$inferSelect;
-type SettingsRow = typeof settings.$inferSelect;
+type Transaction = Parameters<Parameters<AppDatabase['transaction']>[0]>[0];
 
-// Decode JSON here so malformed records retain their table and row context.
-const configColumns = {
-  ...getTableColumns(monthlyFinanceConfigs),
-  periodOverridesByKey: sql<string>`${monthlyFinanceConfigs.periodOverridesByKey}`,
-};
-
-const SETTINGS_ROW_ID = 1;
-
-export function mapRowToPayCycleProfile(row: SettingsRow): PayCycleProfile {
-  const table = 'settings';
-  const rowId = String(row.id);
-
-  if (!isPayCycleLengthUnit(row.payCycleLengthUnit)) {
-    throw new DataIntegrityError(
-      table,
-      rowId,
-      `Invalid payCycleLengthUnit: ${String(row.payCycleLengthUnit)}`,
-    );
+function checked<T>(value: unknown, guard: (v: unknown) => v is T, table: string, id: string): T {
+  if (!guard(value)) {
+    throw new DataIntegrityError(table, id, 'Invalid finance record');
   }
-
-  const paydayDayOfMonth = row.paydayDayOfMonth;
-  if (paydayDayOfMonth < 1 || paydayDayOfMonth > 31) {
-    throw new DataIntegrityError(
-      table,
-      rowId,
-      `paydayDayOfMonth must be between 1 and 31, got ${paydayDayOfMonth}`,
-    );
-  }
-
-  const cycleLengthDays = row.payCycleLengthDays;
-  if (cycleLengthDays < 1) {
-    throw new DataIntegrityError(
-      table,
-      rowId,
-      `payCycleLengthDays must be at least 1, got ${cycleLengthDays}`,
-    );
-  }
-
-  return {
-    isConfigured: row.payCycleConfigured,
-    paydayDayOfMonth,
-    anchorPaydayDate: row.anchorPaydayDate,
-    cycleLengthUnit: row.payCycleLengthUnit,
-    cycleLengthDays,
-  };
+  return value;
 }
 
-export function mapRowToFinanceTemplate(row: FinanceTemplateRow): FinanceTemplate {
-  const table = 'finance_templates';
-  const rowId = row.id;
-
-  if (!isFinanceRuleType(row.category)) {
-    throw new DataIntegrityError(
-      table,
-      rowId,
-      `Invalid category in finance template: ${String(row.category)}`,
-    );
-  }
-
-  if (!isFinanceValueMode(row.valueMode)) {
-    throw new DataIntegrityError(
-      table,
-      rowId,
-      `Invalid valueMode in finance template: ${String(row.valueMode)}`,
-    );
-  }
-
-  if (!isPaycheckSlot(row.paycheckSlot))
-    throw new DataIntegrityError(table, rowId, 'Invalid paycheck slot');
-  return {
-    paycheckSlot: row.paycheckSlot,
-    id: row.id,
-    name: row.name,
-    category: row.category,
-    valueMode: row.valueMode,
-    value: row.value,
-    icon: row.icon,
-    color: validateHexColor(row.color, table, rowId),
-    sortOrder: row.sortOrder,
-    isActive: row.isActive,
-  };
+export function mapFinanceSettings(row: typeof financeSettings.$inferSelect): FinanceSettings {
+  return checked(row, isFinanceSettings, 'finance_settings', row.id);
 }
 
-export function mapRowToMonthlyFinanceConfig(
-  row: Omit<MonthlyFinanceConfigRow, 'periodOverridesByKey'> & {
-    periodOverridesByKey: unknown;
-  },
-): MonthlyFinanceConfig {
-  const table = 'monthly_finance_configs';
-  const rowId = row.monthKey;
+export function mapFinancePreset(row: typeof financePresets.$inferSelect): FinancePreset {
+  return checked(row, isFinancePreset, 'finance_presets', row.id);
+}
 
-  if (
-    !isLocalDate(row.monthKey + '-01') ||
-    !isPayFrequency(row.payFrequency) ||
-    !isValidPayCycleSettings(row)
-  ) {
-    throw new DataIntegrityError(table, rowId, 'Invalid monthly pay cycle settings');
-  }
-  let overrides: unknown = row.periodOverridesByKey;
-  if (typeof overrides === 'string') {
-    try {
-      overrides = JSON.parse(overrides);
-    } catch (error: unknown) {
-      throw new DataIntegrityError(table, rowId, 'Invalid pay period JSON: ' + String(error));
+export function mapPaycheck(row: typeof financePaychecks.$inferSelect): Paycheck {
+  return checked(row, isPaycheck, 'finance_paychecks', row.paycheckKey);
+}
+
+export function mapPaycheckItem(row: typeof financePaycheckItems.$inferSelect): PaycheckItem {
+  return checked(row, isPaycheckItem, 'finance_paycheck_items', row.id);
+}
+
+function upsertPresetInTx(tx: Transaction, preset: FinancePreset): FinancePreset {
+  const trimmedName = preset.name.trim();
+  const rows = tx.select().from(financePresets).all();
+  const byId = rows.find((row) => row.id === preset.id);
+  const bySlotName = rows.find(
+    (row) => row.slot === preset.slot && normalizedName(row.name) === normalizedName(trimmedName),
+  );
+
+  if (byId !== undefined && bySlotName !== undefined && bySlotName.id !== byId.id) {
+    if (bySlotName.isActive) {
+      throw new Error('A preset with that name already exists for this check');
     }
+    tx.delete(financePresets).where(eq(financePresets.id, bySlotName.id)).run();
   }
-  if (!isPeriodOverrideMap(overrides, row.monthKey)) {
-    throw new DataIntegrityError(table, rowId, 'Invalid pay period overrides');
-  }
-  return {
-    payFrequency: row.payFrequency,
-    anchorPaydayDate: row.anchorPaydayDate,
-    overtimeMultiplier: row.overtimeMultiplier,
-    weeklyOvertimeThresholdHours: row.weeklyOvertimeThresholdHours,
-    periodOverridesByKey: overrides,
-    monthKey: row.monthKey,
-    customStartDate: validateNullableLocalDate(row.customStartDate, table, rowId),
-    customEndDate: validateNullableLocalDate(row.customEndDate, table, rowId),
-    periodStartDate: validateNullableLocalDate(row.periodStartDate, table, rowId),
-    periodEndDate: validateNullableLocalDate(row.periodEndDate, table, rowId),
-    manualGrossOverride: row.manualGrossOverride,
-    notes: row.notes,
+
+  const targetId = byId?.id ?? bySlotName?.id ?? preset.id;
+  const value: FinancePreset = {
+    ...preset,
+    id: targetId,
+    name: trimmedName,
+    isActive: true,
   };
+
+  tx.insert(financePresets)
+    .values(value)
+    .onConflictDoUpdate({ target: financePresets.id, set: value })
+    .run();
+  return value;
 }
 
-export function mapRowToMonthlyFinanceEntry(row: MonthlyFinanceEntryRow): MonthlyFinanceEntry {
-  const table = 'monthly_finance_entries';
-  const rowId = row.id;
-
-  if (!isFinanceRuleType(row.category)) {
-    throw new DataIntegrityError(
-      table,
-      rowId,
-      `Invalid category in monthly finance entry: ${String(row.category)}`,
-    );
+function readPaycheckInTx(tx: Transaction, paycheckKey: LocalDate): LoadedPaycheck | null {
+  const row = tx
+    .select()
+    .from(financePaychecks)
+    .where(eq(financePaychecks.paycheckKey, paycheckKey))
+    .get();
+  if (row === undefined) {
+    return null;
   }
+  const items = tx
+    .select()
+    .from(financePaycheckItems)
+    .where(eq(financePaycheckItems.paycheckKey, paycheckKey))
+    .orderBy(asc(financePaycheckItems.sortOrder))
+    .all()
+    .map(mapPaycheckItem);
 
-  if (!isFinanceValueMode(row.valueMode)) {
-    throw new DataIntegrityError(
-      table,
-      rowId,
-      `Invalid valueMode in monthly finance entry: ${String(row.valueMode)}`,
-    );
-  }
-
-  if (!isPaycheckSlot(row.paycheckSlot))
-    throw new DataIntegrityError(table, rowId, 'Invalid paycheck slot');
-  return {
-    paycheckSlot: row.paycheckSlot,
-    id: row.id,
-    monthKey: row.monthKey,
-    templateId: row.templateId,
-    name: row.name,
-    category: row.category,
-    valueMode: row.valueMode,
-    value: row.value,
-    icon: row.icon,
-    color: validateHexColor(row.color, table, rowId),
-    sortOrder: row.sortOrder,
-    isPaid: row.isPaid,
-  };
+  return { paycheck: mapPaycheck(row), items };
 }
 
-function configRow(config: MonthlyFinanceConfig): MonthlyFinanceConfigRow {
-  return {
-    ...DEFAULT_PAY_CYCLE_SETTINGS,
-    ...config,
-    periodStartDate: config.periodStartDate ?? config.customStartDate,
-    periodEndDate: config.periodEndDate ?? config.customEndDate,
-    periodOverridesByKey: config.periodOverridesByKey ?? {},
-  };
+function nextSortOrder(items: readonly { sortOrder: number }[]): number {
+  return items.reduce((max, item) => Math.max(max, item.sortOrder), 0) + 1;
+}
+
+function syncPresetIntoFuturePaycheck(
+  tx: Transaction,
+  futurePaycheck: Paycheck,
+  preset: FinancePreset,
+  createId: () => string,
+  insertMissing: boolean,
+): void {
+  const existingItems = tx
+    .select()
+    .from(financePaycheckItems)
+    .where(eq(financePaycheckItems.paycheckKey, futurePaycheck.paycheckKey))
+    .all()
+    .map(mapPaycheckItem);
+
+  const byPreset = existingItems.find((item) => item.presetId === preset.id);
+  if (byPreset !== undefined) {
+    tx.update(financePaycheckItems)
+      .set({
+        name: preset.name,
+        category: preset.category,
+        valueMode: preset.valueMode,
+        value: preset.value,
+        icon: preset.icon,
+        color: preset.color,
+      })
+      .where(eq(financePaycheckItems.id, byPreset.id))
+      .run();
+    return;
+  }
+
+  if (!insertMissing || (preset.slot !== 'ALL' && preset.slot !== futurePaycheck.slot)) {
+    return;
+  }
+
+  const byName = existingItems.find(
+    (item) => normalizedName(item.name) === normalizedName(preset.name),
+  );
+  if (byName !== undefined) {
+    tx.update(financePaycheckItems)
+      .set({
+        presetId: preset.id,
+        name: preset.name,
+        category: preset.category,
+        valueMode: preset.valueMode,
+        value: preset.value,
+        icon: preset.icon,
+        color: preset.color,
+      })
+      .where(eq(financePaycheckItems.id, byName.id))
+      .run();
+    return;
+  }
+
+  tx.insert(financePaycheckItems)
+    .values({
+      id: createId(),
+      paycheckKey: futurePaycheck.paycheckKey,
+      presetId: preset.id,
+      name: preset.name,
+      category: preset.category,
+      valueMode: preset.valueMode,
+      value: preset.value,
+      icon: preset.icon,
+      color: preset.color,
+      isPaid: false,
+      sortOrder: nextSortOrder(existingItems),
+    })
+    .run();
 }
 
 export function createFinanceRepository(db: AppDatabase): FinanceRepository {
+  // Expo SQLite transactions must complete synchronously inside the callback.
+  function transaction<T>(operation: (tx: Transaction) => T): Promise<T> {
+    return Promise.resolve().then(() => db.transaction(operation));
+  }
+
   return {
-    async getPayCycleProfile(): Promise<PayCycleProfile> {
+    getOrCreateSettings(defaults) {
+      return transaction((tx) => {
+        const existing = tx
+          .select()
+          .from(financeSettings)
+          .where(eq(financeSettings.id, 'default'))
+          .get();
+        if (existing !== undefined) {
+          return mapFinanceSettings(existing);
+        }
+        tx.insert(financeSettings).values(defaults).run();
+        return defaults;
+      });
+    },
+
+    async updateSettings(nextSettings) {
+      await db
+        .insert(financeSettings)
+        .values(nextSettings)
+        .onConflictDoUpdate({ target: financeSettings.id, set: nextSettings });
+    },
+
+    seedPresetsIfEmpty(seeds) {
+      return transaction((tx) => {
+        const hasAny = tx.select({ id: financePresets.id }).from(financePresets).limit(1).get();
+        if (hasAny === undefined) {
+          for (const seed of seeds) {
+            upsertPresetInTx(tx, seed);
+          }
+        }
+        return tx
+          .select()
+          .from(financePresets)
+          .where(eq(financePresets.isActive, true))
+          .orderBy(asc(financePresets.sortOrder))
+          .all()
+          .map(mapFinancePreset);
+      });
+    },
+
+    async getActivePresets() {
       const rows = await db
         .select()
-        .from(settings)
-        .where(eq(settings.id, SETTINGS_ROW_ID))
-        .limit(1);
-
-      const existing = rows[0];
-      if (existing === undefined) {
-        return DEFAULT_PAY_CYCLE_PROFILE;
-      }
-
-      return mapRowToPayCycleProfile(existing);
+        .from(financePresets)
+        .where(eq(financePresets.isActive, true))
+        .orderBy(asc(financePresets.sortOrder));
+      return rows.map(mapFinancePreset);
     },
 
-    async savePayCycleProfile(profile: PayCycleProfile): Promise<void> {
-      const existing = await db
-        .select({ id: settings.id })
-        .from(settings)
-        .where(eq(settings.id, SETTINGS_ROW_ID))
-        .limit(1);
-
-      if (existing[0] === undefined) {
-        await db.insert(settings).values({
-          id: SETTINGS_ROW_ID,
-          remindersEnabled: DEFAULT_APP_SETTINGS.remindersEnabled,
-          defaultMinutesBefore: [...DEFAULT_APP_SETTINGS.defaultMinutesBefore],
-          themeMode: DEFAULT_APP_SETTINGS.themeMode,
-          weekStart: DEFAULT_APP_SETTINGS.weekStart,
-          timeFormat: DEFAULT_APP_SETTINGS.timeFormat,
-          onboardingCompleted: DEFAULT_APP_SETTINGS.onboardingCompleted,
-          hapticsEnabled: DEFAULT_APP_SETTINGS.hapticsEnabled,
-          payCycleConfigured: profile.isConfigured,
-          paydayDayOfMonth: profile.paydayDayOfMonth,
-          anchorPaydayDate: profile.anchorPaydayDate,
-          payCycleLengthUnit: profile.cycleLengthUnit,
-          payCycleLengthDays: profile.cycleLengthDays,
-        });
-      } else {
-        await db
-          .update(settings)
-          .set({
-            payCycleConfigured: profile.isConfigured,
-            paydayDayOfMonth: profile.paydayDayOfMonth,
-            anchorPaydayDate: profile.anchorPaydayDate,
-            payCycleLengthUnit: profile.cycleLengthUnit,
-            payCycleLengthDays: profile.cycleLengthDays,
-          })
-          .where(eq(settings.id, SETTINGS_ROW_ID));
-      }
+    upsertPreset(preset) {
+      return transaction((tx) => upsertPresetInTx(tx, preset));
     },
 
-    async getMonthlyConfig(monthKey: string): Promise<MonthlyFinanceConfig | null> {
-      const rows = await db
-        .select(configColumns)
-        .from(monthlyFinanceConfigs)
-        .where(eq(monthlyFinanceConfigs.monthKey, monthKey))
-        .limit(1);
-
-      const existing = rows[0];
-      if (existing === undefined) {
-        return null;
-      }
-
-      return mapRowToMonthlyFinanceConfig(existing);
+    async deactivatePreset(id) {
+      await db.update(financePresets).set({ isActive: false }).where(eq(financePresets.id, id));
     },
 
-    async upsertMonthlyConfig(config: MonthlyFinanceConfig): Promise<void> {
-      const row = configRow(config);
-      await db
-        .insert(monthlyFinanceConfigs)
-        .values(row)
-        .onConflictDoUpdate({ target: monthlyFinanceConfigs.monthKey, set: row });
+    getPaycheck(paycheckKey) {
+      return transaction((tx) => readPaycheckInTx(tx, paycheckKey));
     },
 
-    replaceMonthStructure(config, entries): Promise<void> {
-      const row = configRow(config);
-      return Promise.resolve().then(() =>
-        db.transaction((tx) => {
-          tx.insert(monthlyFinanceConfigs)
-            .values(row)
-            .onConflictDoUpdate({ target: monthlyFinanceConfigs.monthKey, set: row })
+    saveNewPaycheck(paycheck, items) {
+      return transaction((tx) => {
+        const existing = readPaycheckInTx(tx, paycheck.paycheckKey);
+        if (existing !== null && existing.paycheck.isInitialized) {
+          return existing;
+        }
+        tx.insert(financePaychecks)
+          .values(paycheck)
+          .onConflictDoUpdate({ target: financePaychecks.paycheckKey, set: paycheck })
+          .run();
+        if (items.length > 0) {
+          tx.delete(financePaycheckItems)
+            .where(eq(financePaycheckItems.paycheckKey, paycheck.paycheckKey))
             .run();
-          tx.delete(monthlyFinanceEntries)
-            .where(eq(monthlyFinanceEntries.monthKey, config.monthKey))
+          tx.insert(financePaycheckItems)
+            .values([...items])
             .run();
-          for (const entry of entries) tx.insert(monthlyFinanceEntries).values(entry).run();
-        }),
-      );
+        }
+        const saved = readPaycheckInTx(tx, paycheck.paycheckKey);
+        if (saved === null) {
+          throw new Error('Failed to load newly saved paycheck');
+        }
+        return saved;
+      });
     },
 
-    async getAllConfigs(): Promise<MonthlyFinanceConfig[]> {
-      const rows = await db
-        .select(configColumns)
-        .from(monthlyFinanceConfigs)
-        .orderBy(asc(monthlyFinanceConfigs.monthKey));
-
-      return rows.map(mapRowToMonthlyFinanceConfig);
-    },
-
-    async getMonthlyEntries(monthKey: string): Promise<MonthlyFinanceEntry[]> {
-      const rows = await db
-        .select()
-        .from(monthlyFinanceEntries)
-        .where(eq(monthlyFinanceEntries.monthKey, monthKey))
-        .orderBy(asc(monthlyFinanceEntries.sortOrder));
-
-      return rows.map(mapRowToMonthlyFinanceEntry);
-    },
-
-    async getAllEntries(): Promise<MonthlyFinanceEntry[]> {
-      const rows = await db
-        .select()
-        .from(monthlyFinanceEntries)
-        .orderBy(asc(monthlyFinanceEntries.monthKey), asc(monthlyFinanceEntries.sortOrder));
-
-      return rows.map(mapRowToMonthlyFinanceEntry);
-    },
-
-    async upsertMonthlyEntry(entry: MonthlyFinanceEntry): Promise<void> {
+    async updatePaycheck(paycheck) {
       await db
-        .insert(monthlyFinanceEntries)
-        .values(entry)
-        .onConflictDoUpdate({ target: monthlyFinanceEntries.id, set: entry });
+        .update(financePaychecks)
+        .set({
+          slot: paycheck.slot,
+          amount: paycheck.amount,
+          isCustomAmount: paycheck.isCustomAmount,
+          isInitialized: paycheck.isInitialized,
+        })
+        .where(eq(financePaychecks.paycheckKey, paycheck.paycheckKey));
     },
 
-    async deleteMonthlyEntry(id: string): Promise<void> {
-      await db.delete(monthlyFinanceEntries).where(eq(monthlyFinanceEntries.id, id));
+    replacePaycheckItems(paycheckKey, items) {
+      return transaction((tx) => {
+        tx.delete(financePaycheckItems)
+          .where(eq(financePaycheckItems.paycheckKey, paycheckKey))
+          .run();
+        if (items.length > 0) {
+          tx.insert(financePaycheckItems)
+            .values([...items])
+            .run();
+        }
+      });
     },
 
-    async setEntryPaid(id: string, isPaid: boolean): Promise<void> {
+    async upsertItem(item) {
       await db
-        .update(monthlyFinanceEntries)
+        .insert(financePaycheckItems)
+        .values(item)
+        .onConflictDoUpdate({ target: financePaycheckItems.id, set: item });
+    },
+
+    async setItemPaid(id, isPaid) {
+      await db
+        .update(financePaycheckItems)
         .set({ isPaid })
-        .where(eq(monthlyFinanceEntries.id, id));
+        .where(eq(financePaycheckItems.id, id));
     },
 
-    async insertMonthlyEntries(entries: ReadonlyArray<MonthlyFinanceEntry>): Promise<void> {
-      if (entries.length === 0) {
-        return;
-      }
-
-      await db.insert(monthlyFinanceEntries).values([...entries]);
+    async deleteItem(id) {
+      await db.delete(financePaycheckItems).where(eq(financePaycheckItems.id, id));
     },
 
-    async getTemplates(options?: {
-      readonly includeInactive?: boolean;
-    }): Promise<FinanceTemplate[]> {
-      const query = db.select().from(financeTemplates).orderBy(asc(financeTemplates.sortOrder));
-
-      const rows = await query;
-      const filtered = options?.includeInactive ? rows : rows.filter((r) => r.isActive);
-
-      return filtered.map(mapRowToFinanceTemplate);
-    },
-
-    async upsertTemplate(template: FinanceTemplate): Promise<void> {
+    async updateFutureUncustomizedPaycheckAmounts(fromPaycheckKey, amount) {
       await db
-        .insert(financeTemplates)
-        .values(template)
-        .onConflictDoUpdate({ target: financeTemplates.id, set: template });
+        .update(financePaychecks)
+        .set({ amount })
+        .where(
+          and(
+            gt(financePaychecks.paycheckKey, fromPaycheckKey),
+            eq(financePaychecks.isCustomAmount, false),
+          ),
+        );
     },
 
-    async insertManyTemplates(templates: ReadonlyArray<FinanceTemplate>): Promise<void> {
-      if (templates.length === 0) {
-        return;
+    syncPresetToFuturePaychecks(preset, afterPaycheckKey, createId, insertMissing) {
+      return transaction((tx) => {
+        const futurePaychecks = tx
+          .select()
+          .from(financePaychecks)
+          .where(
+            and(
+              gt(financePaychecks.paycheckKey, afterPaycheckKey),
+              eq(financePaychecks.isInitialized, true),
+            ),
+          )
+          .all()
+          .map(mapPaycheck);
+
+        for (const futurePaycheck of futurePaychecks) {
+          syncPresetIntoFuturePaycheck(tx, futurePaycheck, preset, createId, insertMissing);
+        }
+      });
+    },
+
+    reanchorFuturePaychecks(anchorPaydayDate, fromPaycheckKey) {
+      return transaction((tx) => {
+        const rows = tx
+          .select()
+          .from(financePaychecks)
+          .where(gte(financePaychecks.paycheckKey, fromPaycheckKey))
+          .all()
+          .map(mapPaycheck);
+        for (const row of rows) {
+          const nextSlot = getPaycheckSlotForDate(anchorPaydayDate, row.paycheckKey);
+          if (nextSlot !== row.slot) {
+            tx.update(financePaychecks)
+              .set({ slot: nextSlot })
+              .where(eq(financePaychecks.paycheckKey, row.paycheckKey))
+              .run();
+          }
+        }
+      });
+    },
+
+    backup() {
+      return transaction((tx) => {
+        const settingsRow = tx
+          .select()
+          .from(financeSettings)
+          .where(eq(financeSettings.id, 'default'))
+          .get();
+        return {
+          settings: settingsRow !== undefined ? mapFinanceSettings(settingsRow) : null,
+          presets: tx
+            .select()
+            .from(financePresets)
+            .orderBy(asc(financePresets.sortOrder))
+            .all()
+            .map(mapFinancePreset),
+          paychecks: tx.select().from(financePaychecks).all().map(mapPaycheck),
+          items: tx
+            .select()
+            .from(financePaycheckItems)
+            .orderBy(asc(financePaycheckItems.sortOrder))
+            .all()
+            .map(mapPaycheckItem),
+        };
+      });
+    },
+
+    async restore(data: FinanceBackup) {
+      if (!isFinanceBackup(data)) {
+        throw new Error('Invalid finance backup');
       }
-      await db.insert(financeTemplates).values([...templates]);
-    },
+      await transaction((tx) => {
+        tx.delete(financePaycheckItems).run();
+        tx.delete(financePaychecks).run();
+        tx.delete(financePresets).run();
+        tx.delete(financeSettings).run();
 
-    async insertManyConfigs(configs: ReadonlyArray<MonthlyFinanceConfig>): Promise<void> {
-      if (configs.length === 0) {
-        return;
-      }
-      await db.insert(monthlyFinanceConfigs).values(configs.map(configRow));
-    },
-
-    async deleteTemplate(id: string): Promise<void> {
-      await db.delete(financeTemplates).where(eq(financeTemplates.id, id));
-    },
-
-    async deleteAll(): Promise<void> {
-      await db.delete(monthlyFinanceEntries);
-      await db.delete(monthlyFinanceConfigs);
-      await db.delete(financeTemplates);
-    },
-
-    async getConfiguredMonths(): Promise<string[]> {
-      const rows = await db
-        .select({ monthKey: monthlyFinanceEntries.monthKey })
-        .from(monthlyFinanceEntries)
-        .union(db.select({ monthKey: monthlyFinanceConfigs.monthKey }).from(monthlyFinanceConfigs));
-      return rows
-        .map((row) => row.monthKey)
-        .sort()
-        .reverse();
+        if (data.settings !== null) {
+          tx.insert(financeSettings).values(data.settings).run();
+        }
+        if (data.presets.length > 0) {
+          tx.insert(financePresets)
+            .values([...data.presets])
+            .run();
+        }
+        if (data.paychecks.length > 0) {
+          tx.insert(financePaychecks)
+            .values([...data.paychecks])
+            .run();
+        }
+        if (data.items.length > 0) {
+          tx.insert(financePaycheckItems)
+            .values([...data.items])
+            .run();
+        }
+      });
     },
   };
 }

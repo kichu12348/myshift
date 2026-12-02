@@ -57,21 +57,14 @@ jest.mock('@/db', () => ({
       insertMany: jest.fn().mockResolvedValue(undefined),
     },
     finance: {
-      getPayCycleProfile: jest.fn().mockResolvedValue({
-        isConfigured: false,
-        paydayDayOfMonth: 25,
-        anchorPaydayDate: '',
-        cycleLengthUnit: 'financial-month',
-        cycleLengthDays: 28,
+      backup: jest.fn().mockResolvedValue({ settings: null, presets: [], paychecks: [], items: [] }),
+      restore: jest.fn().mockResolvedValue(undefined),
+      getOrCreateSettings: jest.fn().mockResolvedValue({
+        id: 'default',
+        anchorPaydayDate: '2026-11-06',
+        defaultPaycheckAmount: 2500,
       }),
-      savePayCycleProfile: jest.fn().mockResolvedValue(undefined),
-      getTemplates: jest.fn().mockResolvedValue([]),
-      getAllConfigs: jest.fn().mockResolvedValue([]),
-      getAllEntries: jest.fn().mockResolvedValue([]),
-      insertManyTemplates: jest.fn().mockResolvedValue(undefined),
-      insertManyConfigs: jest.fn().mockResolvedValue(undefined),
-      insertMonthlyEntries: jest.fn().mockResolvedValue(undefined),
-      deleteAll: jest.fn().mockResolvedValue(undefined),
+      seedPresetsIfEmpty: jest.fn().mockResolvedValue([]),
     },
   },
 }));
@@ -162,8 +155,8 @@ describe('SettingsScreen', () => {
     expect(screen.getByText('Manage your shift templates')).toBeTruthy();
     expect(screen.getByText('1 active')).toBeTruthy();
 
-    expect(screen.getByText('Finance Templates')).toBeTruthy();
-    expect(screen.getByText('Manage recurring deductions & bills')).toBeTruthy();
+    expect(screen.getByText('Finance Presets')).toBeTruthy();
+    expect(screen.getByText('Manage recurring paycheck bills')).toBeTruthy();
 
     expect(screen.getByText('Repeating Rotations')).toBeTruthy();
     expect(screen.getByText('Configure repeating shift cycles')).toBeTruthy();
@@ -229,9 +222,9 @@ describe('SettingsScreen', () => {
     await fireEvent.press(templatesRow);
     expect(mockNavigate).toHaveBeenCalledWith(ROOT_ROUTES.TEMPLATE_LIST);
 
-    const financeTemplatesRow = screen.getByLabelText('Finance Templates');
-    await fireEvent.press(financeTemplatesRow);
-    expect(mockNavigate).toHaveBeenCalledWith(ROOT_ROUTES.FINANCE_TEMPLATE_LIST);
+    const financePresetsRow = screen.getByLabelText('Finance Presets');
+    await fireEvent.press(financePresetsRow);
+    expect(mockNavigate).toHaveBeenCalledWith(ROOT_ROUTES.PRESETS_MANAGER);
 
     const rotationsRow = screen.getByLabelText('Repeating Rotations');
     await fireEvent.press(rotationsRow);

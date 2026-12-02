@@ -1,131 +1,76 @@
-export type FinanceRuleType = 'tax' | 'expense' | 'remittance' | 'savings';
+import type { LocalDate } from '../types/dates';
 
+export type PaycheckSlot = 'A' | 'B' | 'C';
+export type PresetSlot = PaycheckSlot | 'ALL';
+export type FinanceCategory = 'bill' | 'remittance' | 'savings' | 'deduction' | 'other';
 export type FinanceValueMode = 'fixed' | 'percentage';
 
-export type PayFrequency = 'monthly' | 'biweekly' | 'semimonthly';
-export type PaycheckSlot = 0 | 1 | 2 | 3;
-export type PaycheckIndex = Exclude<PaycheckSlot, 0>;
-export type PaycheckViewFilter = PaycheckIndex | 'all';
-
-export interface PayCycleSettings {
-  readonly payFrequency: PayFrequency;
-  readonly anchorPaydayDate: string;
-  readonly overtimeMultiplier: number;
-  readonly weeklyOvertimeThresholdHours: number;
+export interface FinanceSettings {
+  readonly id: 'default';
+  readonly anchorPaydayDate: LocalDate;
+  readonly defaultPaycheckAmount: number;
 }
 
-export interface PayPeriodOverride {
-  readonly startDate?: string | null;
-  readonly endDate?: string | null;
-  readonly paydayDate?: string | null;
-  readonly manualGrossOverride?: number | null;
-}
-
-export interface PayPeriodWindow {
-  readonly periodKey: string;
-  readonly monthKey: string;
-  readonly paycheckIndex: PaycheckIndex;
-  readonly label: string;
-  readonly startDate: string;
-  readonly endDate: string;
-  readonly paydayDate: string;
-}
-
-export interface PayPeriodEarnings {
-  readonly regularHours: number;
-  readonly overtimeHours: number;
-  readonly totalHours: number;
-  readonly workingShiftCount: number;
-  readonly regularPay: number;
-  readonly overtimePay: number;
-  readonly autoGrossPay: number;
-}
-
-export type PayCycleLengthUnit = 'financial-month' | 'days';
-
-export interface PayCycleProfile {
-  readonly isConfigured: boolean;
-  readonly paydayDayOfMonth: number; // 1..31 (e.g., 25th)
-  readonly anchorPaydayDate: string; // 'YYYY-MM-DD'
-  readonly cycleLengthUnit: PayCycleLengthUnit; // 'financial-month' | 'days'
-  readonly cycleLengthDays: number; // Used when cycleLengthUnit === 'days' (default 28)
-}
-
-export interface FinanceTemplate {
-  readonly paycheckSlot: PaycheckSlot;
-  readonly id: string;
+export interface FinanceAllocationFields {
   readonly name: string;
-  readonly category: FinanceRuleType;
+  readonly category: FinanceCategory;
   readonly valueMode: FinanceValueMode;
   readonly value: number;
   readonly icon: string;
   readonly color: string;
+}
+
+export interface FinancePreset extends FinanceAllocationFields {
+  readonly id: string;
+  readonly slot: PresetSlot;
   readonly sortOrder: number;
   readonly isActive: boolean;
 }
 
-export interface MonthlyFinanceEntry {
-  readonly paycheckSlot: PaycheckSlot;
+export interface Paycheck {
+  readonly paycheckKey: LocalDate;
+  readonly slot: PaycheckSlot;
+  readonly amount: number;
+  readonly isCustomAmount: boolean;
+  readonly isInitialized: boolean;
+}
+
+export interface PaycheckItem extends FinanceAllocationFields {
   readonly id: string;
-  readonly monthKey: string; // 'YYYY-MM'
-  readonly templateId: string | null;
-  readonly name: string;
-  readonly category: FinanceRuleType;
-  readonly valueMode: FinanceValueMode;
-  readonly value: number;
-  readonly icon: string;
-  readonly color: string;
-  readonly sortOrder: number;
+  readonly paycheckKey: LocalDate;
+  readonly presetId: string | null;
   readonly isPaid: boolean;
+  readonly sortOrder: number;
 }
 
-export interface MonthlyFinanceConfig extends Partial<PayCycleSettings> {
-  readonly periodOverridesByKey?: Readonly<Record<string, PayPeriodOverride>>;
-  readonly monthKey: string; // 'YYYY-MM'
-  readonly customStartDate: string | null; // 'YYYY-MM-DD' override (null = auto guess)
-  readonly customEndDate: string | null; // 'YYYY-MM-DD' override (null = auto guess)
-  readonly periodStartDate?: string | null | undefined; // 'YYYY-MM-DD' explicit start date
-  readonly periodEndDate?: string | null | undefined; // 'YYYY-MM-DD' explicit end date
-  readonly manualGrossOverride: number | null; // null = auto calculate from shifts
-  readonly notes: string;
-}
-
-export interface PayPeriodWindowResult {
-  readonly guessedStartDate: string;
-  readonly guessedEndDate: string;
-  readonly effectiveStartDate: string;
-  readonly effectiveEndDate: string;
-  readonly isDateRangeCustomized: boolean;
-}
-
-export interface PayPeriodShiftEarnings {
-  readonly autoGrossPay: number;
-  readonly effectiveGrossPay: number;
-  readonly totalNetMinutes: number;
-  readonly workingShiftCount: number;
-  readonly isManualGrossOverride: boolean;
-}
-
-export interface WaterfallItem {
-  readonly entry: MonthlyFinanceEntry;
-  readonly computedAmount: number;
-  readonly effectivePercentage: number;
-  readonly balanceBefore: number;
+export interface PaycheckSummaryItem {
+  readonly item: PaycheckItem;
+  readonly resolvedAmount: number;
   readonly balanceAfter: number;
-  readonly isOverdrawn: boolean;
-  readonly shiftsEquivalent: number;
 }
 
-export interface MonthlyWaterfallResult {
-  readonly effectiveGrossPay: number;
-  readonly totalTaxes: number;
-  readonly netTakeHomePay: number;
-  readonly totalExpenses: number;
-  readonly totalRemittances: number;
-  readonly totalSavings: number;
-  readonly finalRemainingBalance: number;
+export interface PaycheckSummary {
+  readonly amount: number;
+  readonly items: readonly PaycheckSummaryItem[];
+  readonly totalAllocated: number;
+  readonly totalPaid: number;
+  readonly totalUnpaid: number;
+  readonly remainingBalance: number;
   readonly isOverdrawn: boolean;
-  readonly taxItems: ReadonlyArray<WaterfallItem>;
-  readonly waterfallItems: ReadonlyArray<WaterfallItem>;
-  readonly allItems: ReadonlyArray<WaterfallItem>;
+  readonly dailyAllowance: number;
+  readonly paidPct: number;
+  readonly unpaidPct: number;
+  readonly leftPct: number;
+}
+
+export interface LoadedPaycheck {
+  readonly paycheck: Paycheck;
+  readonly items: readonly PaycheckItem[];
+}
+
+export interface FinanceBackup {
+  readonly settings: FinanceSettings | null;
+  readonly presets: readonly FinancePreset[];
+  readonly paychecks: readonly Paycheck[];
+  readonly items: readonly PaycheckItem[];
 }
