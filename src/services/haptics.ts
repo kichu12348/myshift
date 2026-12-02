@@ -7,6 +7,7 @@ export interface HapticsService {
   readonly selection: () => void;
   readonly success: () => void;
   readonly warning: () => void;
+  readonly error: () => void;
 }
 
 let isEnabled = true;
@@ -20,6 +21,17 @@ export function setHapticsEnabled(enabled: boolean): void {
 
 export function isHapticsEnabled(): boolean {
   return isEnabled;
+}
+
+function triggerNotification(type: NotificationFeedbackType, label: string): void {
+  if (!isEnabled) return;
+  void (async (): Promise<void> => {
+    try {
+      await notificationAsync(type);
+    } catch (err: unknown) {
+      logger.debug(`Haptics ${label} notification failed`, err);
+    }
+  })();
 }
 
 /**
@@ -41,26 +53,14 @@ export const haptics: HapticsService = {
   },
 
   success(): void {
-    if (!isHapticsEnabled()) return;
-
-    void (async (): Promise<void> => {
-      try {
-        await notificationAsync(NotificationFeedbackType.Success);
-      } catch (err: unknown) {
-        logger.debug('Haptics success notification failed', err);
-      }
-    })();
+    triggerNotification(NotificationFeedbackType.Success, 'success');
   },
 
   warning(): void {
-    if (!isHapticsEnabled()) return;
+    triggerNotification(NotificationFeedbackType.Warning, 'warning');
+  },
 
-    void (async (): Promise<void> => {
-      try {
-        await notificationAsync(NotificationFeedbackType.Warning);
-      } catch (err: unknown) {
-        logger.debug('Haptics warning notification failed', err);
-      }
-    })();
+  error(): void {
+    triggerNotification(NotificationFeedbackType.Error, 'error');
   },
 };

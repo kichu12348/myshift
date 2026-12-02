@@ -6,11 +6,10 @@ import type { AppSettings } from './types/settings';
 import type { ScheduledReminder } from './types/reminders';
 import type {
   FinanceBackup,
-  FinancePreset,
-  FinanceSettings,
-  LoadedPaycheck,
-  Paycheck,
-  PaycheckItem,
+  FinanceCheck,
+  FinanceCheckItem,
+  FinanceCheckTemplate,
+  FinanceTemplateItem,
 } from './finance/types';
 
 /**
@@ -86,34 +85,25 @@ export interface ScheduledReminderRepository {
 }
 
 /**
- * Repository interface for managing biweekly finance settings, recurring presets,
- * materialized paychecks, and paycheck line items.
+ * Repository interface for managing custom finance check templates, template items,
+ * dated checks, and check bill items.
  */
 export interface FinanceRepository {
-  getOrCreateSettings(defaults: FinanceSettings): Promise<FinanceSettings>;
-  updateSettings(settings: FinanceSettings): Promise<void>;
-  seedPresetsIfEmpty(seeds: readonly FinancePreset[]): Promise<FinancePreset[]>;
-  getActivePresets(): Promise<FinancePreset[]>;
-  upsertPreset(preset: FinancePreset): Promise<FinancePreset>;
-  deactivatePreset(id: string): Promise<void>;
-  getPaycheck(paycheckKey: LocalDate): Promise<LoadedPaycheck | null>;
-  saveNewPaycheck(paycheck: Paycheck, items: readonly PaycheckItem[]): Promise<LoadedPaycheck>;
-  updatePaycheck(paycheck: Paycheck): Promise<void>;
-  replacePaycheckItems(paycheckKey: LocalDate, items: readonly PaycheckItem[]): Promise<void>;
-  upsertItem(item: PaycheckItem): Promise<void>;
-  setItemPaid(id: string, isPaid: boolean): Promise<void>;
-  deleteItem(id: string): Promise<void>;
-  updateFutureUncustomizedPaycheckAmounts(
-    fromPaycheckKey: LocalDate,
-    amount: number,
+  seedTemplatesIfEmpty(
+    templates: readonly FinanceCheckTemplate[],
+    items: readonly FinanceTemplateItem[],
   ): Promise<void>;
-  syncPresetToFuturePaychecks(
-    preset: FinancePreset,
-    afterPaycheckKey: LocalDate,
-    createId: () => string,
-    insertMissing: boolean,
-  ): Promise<void>;
-  reanchorFuturePaychecks(anchorPaydayDate: LocalDate, fromPaycheckKey: LocalDate): Promise<void>;
+  loadAll(): Promise<FinanceBackup>;
+  upsertCheckTemplate(template: FinanceCheckTemplate): Promise<FinanceCheckTemplate>;
+  deleteCheckTemplate(id: string): Promise<void>;
+  upsertTemplateItem(item: FinanceTemplateItem): Promise<FinanceTemplateItem>;
+  deleteTemplateItem(id: string): Promise<void>;
+  insertCheckWithItems(check: FinanceCheck, items: readonly FinanceCheckItem[]): Promise<void>;
+  updateCheck(check: FinanceCheck): Promise<void>;
+  deleteCheck(id: string): Promise<void>;
+  upsertCheckItem(item: FinanceCheckItem): Promise<FinanceCheckItem>;
+  setCheckItemPaid(id: string, isPaid: boolean): Promise<void>;
+  deleteCheckItem(id: string): Promise<void>;
   backup(): Promise<FinanceBackup>;
   restore(data: FinanceBackup): Promise<void>;
 }

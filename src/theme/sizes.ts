@@ -11,9 +11,7 @@ export interface SizeTokens {
   readonly shiftChip: number;
   readonly inputMinHeight: number;
   readonly backupInputMinHeight: number;
-  readonly slotCardWidth: number;
-  readonly sheetListMaxHeight: number;
-  readonly sheetListExpandedMaxHeight: number;
+  readonly snakeBarHeight: number;
   readonly iconBadge: number;
   readonly iconBadgeMedium: number;
   readonly iconBadgeSmall: number;
@@ -58,6 +56,9 @@ export interface SizeTokens {
   readonly progressBarHeight: number;
   readonly statCardMinHeight: number;
   readonly colorSwatchSize: number;
+  readonly financeColorSwatch: number;
+  readonly pillPaddingVertical: number;
+  readonly iconButtonPadding: number;
   readonly iconOptionSize: number;
   readonly previewBlockWidth: number;
   readonly timeModalMaxWidth: number;
@@ -75,6 +76,8 @@ export interface SizeTokens {
   readonly templatePaletteMinWidth: number;
   readonly calendarModalCellSize: number;
   readonly calendarModalMaxWidth: number;
+  readonly dialogMaxWidth: number;
+  readonly dialogMaxHeightRatio: number;
   readonly onboardingStepDotWidth: number;
   readonly onboardingStepDotActiveWidth: number;
   readonly onboardingStepDotHeight: number;
@@ -93,9 +96,7 @@ export const sizes: SizeTokens = {
   shiftChip: 20,
   inputMinHeight: 88,
   backupInputMinHeight: 140,
-  slotCardWidth: 68,
-  sheetListMaxHeight: 260,
-  sheetListExpandedMaxHeight: 460,
+  snakeBarHeight: 28,
   iconBadge: 42,
   iconBadgeMedium: 44,
   iconBadgeSmall: 36,
@@ -140,6 +141,9 @@ export const sizes: SizeTokens = {
   progressBarHeight: 6,
   statCardMinHeight: 84,
   colorSwatchSize: 36,
+  financeColorSwatch: 32,
+  pillPaddingVertical: 10,
+  iconButtonPadding: 10,
   iconOptionSize: 44,
   previewBlockWidth: 56,
   timeModalMaxWidth: 340,
@@ -157,6 +161,8 @@ export const sizes: SizeTokens = {
   templatePaletteMinWidth: 100,
   calendarModalCellSize: 40,
   calendarModalMaxWidth: 340,
+  dialogMaxWidth: 440,
+  dialogMaxHeightRatio: 0.86,
   onboardingStepDotWidth: 8,
   onboardingStepDotActiveWidth: 28,
   onboardingStepDotHeight: 8,

@@ -1,272 +1,177 @@
 import {
-  getPaycheckSlotForDate,
+  findOverlappingCheck,
   isFinanceBackup,
-  normalizedName,
+  isValidDateRange,
+  sortChecksChronologically,
   type FinanceBackup,
-  type FinancePreset,
+  type FinanceCheck,
+  type FinanceCheckItem,
+  type FinanceCheckTemplate,
   type FinanceRepository,
-  type FinanceSettings,
-  type LoadedPaycheck,
-  type LocalDate,
-  type Paycheck,
-  type PaycheckItem,
+  type FinanceTemplateItem,
 } from '@/domain';
 
-function nextSortOrder(items: readonly { sortOrder: number }[]): number {
-  return items.reduce((max, item) => Math.max(max, item.sortOrder), 0) + 1;
-}
-
 export function fakeFinanceRepository(): FinanceRepository {
-  let storedSettings: FinanceSettings | null = null;
-  const presets = new Map<string, FinancePreset>();
-  const paychecks = new Map<LocalDate, Paycheck>();
-  const items = new Map<string, PaycheckItem>();
+  const templates = new Map<string, FinanceCheckTemplate>();
+  const templateItems = new Map<string, FinanceTemplateItem>();
+  const checks = new Map<string, FinanceCheck>();
+  const checkItems = new Map<string, FinanceCheckItem>();
 
-  function upsertPresetInternal(preset: FinancePreset): FinancePreset {
-    const trimmedName = preset.name.trim();
-    const byId = presets.get(preset.id);
-    const bySlotName = [...presets.values()].find(
-      (p) => p.slot === preset.slot && normalizedName(p.name) === normalizedName(trimmedName),
-    );
-
-    if (byId !== undefined && bySlotName !== undefined && bySlotName.id !== byId.id) {
-      if (bySlotName.isActive) {
-        throw new Error('A preset with that name already exists for this check');
-      }
-      presets.delete(bySlotName.id);
-    }
-
-    const targetId = byId?.id ?? bySlotName?.id ?? preset.id;
-    const saved: FinancePreset = {
-      ...preset,
-      id: targetId,
-      name: trimmedName,
-      isActive: true,
+  function snapshot(): FinanceBackup {
+    return {
+      checkTemplates: [...templates.values()].sort(
+        (a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name),
+      ),
+      templateItems: [...templateItems.values()].sort(
+        (a, b) => a.sortOrder - b.sortOrder || a.id.localeCompare(b.id),
+      ),
+      checks: sortChecksChronologically([...checks.values()]),
+      checkItems: [...checkItems.values()].sort(
+        (a, b) => a.sortOrder - b.sortOrder || a.id.localeCompare(b.id),
+      ),
     };
-    presets.set(targetId, saved);
-    return saved;
   }
 
-  function itemsForPaycheck(paycheckKey: LocalDate): PaycheckItem[] {
-    return [...items.values()]
-      .filter((item) => item.paycheckKey === paycheckKey)
-      .sort((a, b) => a.sortOrder - b.sortOrder);
+  function assertNonOverlapping(check: FinanceCheck): void {
+    if (!isValidDateRange(check.startDate, check.endDate)) {
+      throw new Error('End date cannot be earlier than start date');
+    }
+    const conflict = findOverlappingCheck(
+      check.startDate,
+      check.endDate,
+      [...checks.values()],
+      check.id,
+    );
+    if (conflict !== null) {
+      throw new Error(
+        `Overlaps with "${conflict.name}" (${conflict.startDate} – ${conflict.endDate})`,
+      );
+    }
   }
 
   return {
-    getOrCreateSettings(defaults) {
-      if (storedSettings === null) {
-        storedSettings = defaults;
+    seedTemplatesIfEmpty(seedTemplates, seedItems) {
+      if (templates.size === 0) {
+        for (const t of seedTemplates) {
+          templates.set(t.id, t);
+        }
+        for (const item of seedItems) {
+          templateItems.set(item.id, item);
+        }
       }
-      return Promise.resolve(storedSettings);
-    },
-
-    updateSettings(settings) {
-      storedSettings = settings;
       return Promise.resolve();
     },
 
-    seedPresetsIfEmpty(seeds) {
-      if (presets.size === 0) {
-        for (const seed of seeds) {
-          upsertPresetInternal(seed);
+    loadAll() {
+      return Promise.resolve(snapshot());
+    },
+
+    upsertCheckTemplate(template) {
+      const cleaned: FinanceCheckTemplate = { ...template, name: template.name.trim() };
+      templates.set(cleaned.id, cleaned);
+      return Promise.resolve(cleaned);
+    },
+
+    deleteCheckTemplate(id) {
+      templates.delete(id);
+      const removedItemIds = new Set<string>();
+      for (const [itemId, item] of templateItems.entries()) {
+        if (item.templateId === id) {
+          templateItems.delete(itemId);
+          removedItemIds.add(itemId);
         }
       }
-      return Promise.resolve(
-        [...presets.values()]
-          .filter((p) => p.isActive)
-          .sort((a, b) => a.sortOrder - b.sortOrder),
-      );
+      for (const [checkId, check] of checks.entries()) {
+        if (check.templateId === id) {
+          checks.set(checkId, { ...check, templateId: null });
+        }
+      }
+      for (const [itemId, item] of checkItems.entries()) {
+        if (item.templateItemId !== null && removedItemIds.has(item.templateItemId)) {
+          checkItems.set(itemId, { ...item, templateItemId: null });
+        }
+      }
+      return Promise.resolve();
     },
 
-    getActivePresets() {
-      return Promise.resolve(
-        [...presets.values()]
-          .filter((p) => p.isActive)
-          .sort((a, b) => a.sortOrder - b.sortOrder),
-      );
+    upsertTemplateItem(item) {
+      const cleaned: FinanceTemplateItem = { ...item, name: item.name.trim() };
+      templateItems.set(cleaned.id, cleaned);
+      return Promise.resolve(cleaned);
     },
 
-    upsertPreset(preset) {
-      return Promise.resolve(upsertPresetInternal(preset));
+    deleteTemplateItem(id) {
+      templateItems.delete(id);
+      for (const [itemId, item] of checkItems.entries()) {
+        if (item.templateItemId === id) {
+          checkItems.set(itemId, { ...item, templateItemId: null });
+        }
+      }
+      return Promise.resolve();
     },
 
-    deactivatePreset(id) {
-      const existing = presets.get(id);
+    insertCheckWithItems(check, items) {
+      const cleaned: FinanceCheck = { ...check, name: check.name.trim() };
+      assertNonOverlapping(cleaned);
+      checks.set(cleaned.id, cleaned);
+      for (const item of items) {
+        checkItems.set(item.id, { ...item, name: item.name.trim() });
+      }
+      return Promise.resolve();
+    },
+
+    updateCheck(check) {
+      const cleaned: FinanceCheck = { ...check, name: check.name.trim() };
+      assertNonOverlapping(cleaned);
+      checks.set(cleaned.id, cleaned);
+      return Promise.resolve();
+    },
+
+    deleteCheck(id) {
+      checks.delete(id);
+      for (const [itemId, item] of checkItems.entries()) {
+        if (item.checkId === id) {
+          checkItems.delete(itemId);
+        }
+      }
+      return Promise.resolve();
+    },
+
+    upsertCheckItem(item) {
+      const cleaned: FinanceCheckItem = { ...item, name: item.name.trim() };
+      checkItems.set(cleaned.id, cleaned);
+      return Promise.resolve(cleaned);
+    },
+
+    setCheckItemPaid(id, isPaid) {
+      const existing = checkItems.get(id);
       if (existing !== undefined) {
-        presets.set(id, { ...existing, isActive: false });
+        checkItems.set(id, { ...existing, isPaid });
       }
       return Promise.resolve();
     },
 
-    getPaycheck(paycheckKey): Promise<LoadedPaycheck | null> {
-      const paycheck = paychecks.get(paycheckKey);
-      if (paycheck === undefined) {
-        return Promise.resolve(null);
-      }
-      return Promise.resolve({
-        paycheck,
-        items: itemsForPaycheck(paycheckKey),
-      });
-    },
-
-    saveNewPaycheck(paycheck, newItems) {
-      const existing = paychecks.get(paycheck.paycheckKey);
-      if (existing !== undefined && existing.isInitialized) {
-        return Promise.resolve({
-          paycheck: existing,
-          items: itemsForPaycheck(paycheck.paycheckKey),
-        });
-      }
-      paychecks.set(paycheck.paycheckKey, paycheck);
-      for (const existingItem of itemsForPaycheck(paycheck.paycheckKey)) {
-        items.delete(existingItem.id);
-      }
-      for (const item of newItems) {
-        items.set(item.id, item);
-      }
-      return Promise.resolve({
-        paycheck,
-        items: itemsForPaycheck(paycheck.paycheckKey),
-      });
-    },
-
-    updatePaycheck(paycheck) {
-      paychecks.set(paycheck.paycheckKey, paycheck);
-      return Promise.resolve();
-    },
-
-    replacePaycheckItems(paycheckKey, nextItems) {
-      for (const existingItem of itemsForPaycheck(paycheckKey)) {
-        items.delete(existingItem.id);
-      }
-      for (const item of nextItems) {
-        items.set(item.id, item);
-      }
-      return Promise.resolve();
-    },
-
-    upsertItem(item) {
-      items.set(item.id, item);
-      return Promise.resolve();
-    },
-
-    setItemPaid(id, isPaid) {
-      const existing = items.get(id);
-      if (existing !== undefined) {
-        items.set(id, { ...existing, isPaid });
-      }
-      return Promise.resolve();
-    },
-
-    deleteItem(id) {
-      items.delete(id);
-      return Promise.resolve();
-    },
-
-    updateFutureUncustomizedPaycheckAmounts(fromPaycheckKey, amount) {
-      for (const [key, paycheck] of paychecks.entries()) {
-        if (key > fromPaycheckKey && !paycheck.isCustomAmount) {
-          paychecks.set(key, { ...paycheck, amount });
-        }
-      }
-      return Promise.resolve();
-    },
-
-    syncPresetToFuturePaychecks(preset, afterPaycheckKey, createId, insertMissing) {
-      for (const [key, futurePaycheck] of paychecks.entries()) {
-        if (key <= afterPaycheckKey || !futurePaycheck.isInitialized) {
-          continue;
-        }
-        const existingItems = itemsForPaycheck(key);
-        const byPreset = existingItems.find((item) => item.presetId === preset.id);
-        if (byPreset !== undefined) {
-          items.set(byPreset.id, {
-            ...byPreset,
-            name: preset.name,
-            category: preset.category,
-            valueMode: preset.valueMode,
-            value: preset.value,
-            icon: preset.icon,
-            color: preset.color,
-          });
-          continue;
-        }
-        if (!insertMissing || (preset.slot !== 'ALL' && preset.slot !== futurePaycheck.slot)) {
-          continue;
-        }
-        const byName = existingItems.find(
-          (item) => normalizedName(item.name) === normalizedName(preset.name),
-        );
-        if (byName !== undefined) {
-          items.set(byName.id, {
-            ...byName,
-            presetId: preset.id,
-            name: preset.name,
-            category: preset.category,
-            valueMode: preset.valueMode,
-            value: preset.value,
-            icon: preset.icon,
-            color: preset.color,
-          });
-          continue;
-        }
-        const id = createId();
-        items.set(id, {
-          id,
-          paycheckKey: key,
-          presetId: preset.id,
-          name: preset.name,
-          category: preset.category,
-          valueMode: preset.valueMode,
-          value: preset.value,
-          icon: preset.icon,
-          color: preset.color,
-          isPaid: false,
-          sortOrder: nextSortOrder(existingItems),
-        });
-      }
-      return Promise.resolve();
-    },
-
-    reanchorFuturePaychecks(anchorPaydayDate, fromPaycheckKey) {
-      for (const [key, paycheck] of paychecks.entries()) {
-        if (key >= fromPaycheckKey) {
-          const nextSlot = getPaycheckSlotForDate(anchorPaydayDate, key);
-          if (nextSlot !== paycheck.slot) {
-            paychecks.set(key, { ...paycheck, slot: nextSlot });
-          }
-        }
-      }
+    deleteCheckItem(id) {
+      checkItems.delete(id);
       return Promise.resolve();
     },
 
     backup() {
-      return Promise.resolve({
-        settings: storedSettings,
-        presets: [...presets.values()].sort((a, b) => a.sortOrder - b.sortOrder),
-        paychecks: [...paychecks.values()],
-        items: [...items.values()].sort((a, b) => a.sortOrder - b.sortOrder),
-      });
+      return Promise.resolve(snapshot());
     },
 
     restore(data: FinanceBackup) {
       if (!isFinanceBackup(data)) {
-        return Promise.reject(new Error('Invalid finance backup'));
+        return Promise.reject(new Error('Invalid finance backup payload'));
       }
-      storedSettings = data.settings;
-      presets.clear();
-      paychecks.clear();
-      items.clear();
-      for (const p of data.presets) {
-        presets.set(p.id, p);
-      }
-      for (const c of data.paychecks) {
-        paychecks.set(c.paycheckKey, c);
-      }
-      for (const item of data.items) {
-        items.set(item.id, item);
-      }
+      templates.clear();
+      templateItems.clear();
+      checks.clear();
+      checkItems.clear();
+      for (const t of data.checkTemplates) templates.set(t.id, t);
+      for (const i of data.templateItems) templateItems.set(i.id, i);
+      for (const c of data.checks) checks.set(c.id, c);
+      for (const i of data.checkItems) checkItems.set(i.id, i);
       return Promise.resolve();
     },
   };

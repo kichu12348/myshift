@@ -1,31 +1,60 @@
-export * from './types';
+export type {
+  CalendarDayCheckMeta,
+  CalendarDayCheckPosition,
+  CheckShiftIncome,
+  CheckSummary,
+  CheckSummaryItem,
+  FinanceAllocationFields,
+  FinanceBackup,
+  FinanceCategory,
+  FinanceCheck,
+  FinanceCheckItem,
+  FinanceCheckTemplate,
+  FinanceTemplateItem,
+  FinanceValueMode,
+  SuggestedCheckRange,
+} from './types';
+
 export {
-  BIWEEKLY_DAYS,
-  DEFAULT_FINANCE_PAYCHECK_AMOUNT,
+  DEFAULT_CHECK_DURATION_DAYS,
   parseAmount,
+  parseOptionalPositiveInt,
   roundCents,
   toCents,
 } from './money';
+
 export {
-  defaultFinanceSettings,
-  getMostRecentFriday,
-  getNearestPayday,
-  getPaycheckSlotForDate,
-  stepPayday,
-} from './biweekly';
-export { computePaycheckSummary, previewRemainingBalance } from './summary';
+  clampEndDateToNextCheck,
+  findOverlappingCheck,
+  hasDateRangeOverlap,
+  isDateSelectableForCheck,
+  isValidDateRange,
+  sortChecksChronologically,
+  suggestNextCheckRange,
+  suggestRangeFromStartDate,
+  type CheckSelectionMode,
+} from './ranges';
+
+export { getCalendarDayCheckMeta, type CalendarDayCheckOptions } from './snakeBar';
+
+export { computeCheckShiftIncome } from './income';
+
+export {
+  computeCheckSummary,
+  previewRemainingBalance,
+  resolveAllocationCents,
+} from './summary';
+
 export {
   FINANCE_PALETTE_KEYS,
   isFinanceAllocationFields,
   isFinanceBackup,
   isFinanceCategory,
+  isFinanceCheck,
+  isFinanceCheckItem,
+  isFinanceCheckTemplate,
   isFinanceColor,
-  isFinancePreset,
-  isFinanceSettings,
+  isFinanceTemplateItem,
   isFinanceValueMode,
-  isPaycheck,
-  isPaycheckItem,
-  isPaycheckSlot,
-  isPresetSlot,
   normalizedName,
 } from './validation';

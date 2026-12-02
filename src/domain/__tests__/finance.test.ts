@@ -1,228 +1,358 @@
 import {
-  computePaycheckSummary,
-  defaultFinanceSettings,
-  getMostRecentFriday,
-  getNearestPayday,
-  getPaycheckSlotForDate,
+  clampEndDateToNextCheck,
+  computeCheckShiftIncome,
+  computeCheckSummary,
+  computeMonthlyStats,
+  findOverlappingCheck,
+  getCalendarDayCheckMeta,
+  hasDateRangeOverlap,
+  isDateSelectableForCheck,
   isFinanceBackup,
-  parseAmount,
+  isFinanceCheck,
   previewRemainingBalance,
-  roundCents,
-  stepPayday,
+  suggestNextCheckRange,
+  suggestRangeFromStartDate,
   type FinanceBackup,
-  type PaycheckItem,
+  type FinanceCheck,
+  type FinanceCheckItem,
+  type FinanceCheckTemplate,
+  type ResolvedShift,
+  type Shift,
+  type ShiftTemplate,
 } from '@/domain';
 
-function makeItem(overrides: Partial<PaycheckItem> = {}): PaycheckItem {
-  return {
-    id: 'item-1',
-    paycheckKey: '2026-11-06',
-    presetId: null,
-    name: 'Rent',
-    category: 'bill',
-    valueMode: 'fixed',
-    value: 1200,
-    icon: 'home',
-    color: 'Sky',
-    isPaid: false,
-    sortOrder: 1,
-    ...overrides,
+describe('Finance Check-Based Domain Engine', () => {
+  const dayTemplate: ShiftTemplate = {
+    id: 'tpl-day',
+    name: 'Day',
+    icon: 'sun',
+    color: '#F59E0B',
+    startTime: '07:00',
+    endTime: '19:00',
+    breakMinutes: 60,
+    hourlyRate: 40,
+    isOff: false,
+    reminderOverride: null,
+    archivedAt: null,
   };
-}
 
-describe('domain/finance biweekly engine', () => {
-  describe('stepPayday', () => {
-    it('steps forward and backward by exact 14-day intervals across months, leap day, and year end', () => {
-      expect(stepPayday('2026-11-06', 0)).toBe('2026-11-06');
-      expect(stepPayday('2026-11-06', 1)).toBe('2026-11-20');
-      expect(stepPayday('2026-11-20', 1)).toBe('2026-12-04');
-      expect(stepPayday('2026-12-18', 1)).toBe('2027-01-01');
-      expect(stepPayday('2027-01-01', -1)).toBe('2026-12-18');
-      expect(stepPayday('2024-02-16', 1)).toBe('2024-03-01');
-      expect(stepPayday('2024-02-15', 1)).toBe('2024-02-29');
+  const offTemplate: ShiftTemplate = {
+    id: 'tpl-off',
+    name: 'Off',
+    icon: 'coffee',
+    color: '#94A3B8',
+    startTime: '00:00',
+    endTime: '00:00',
+    breakMinutes: 0,
+    hourlyRate: null,
+    isOff: true,
+    reminderOverride: null,
+    archivedAt: null,
+  };
+
+  const templatesById = new Map<string, ShiftTemplate>([
+    [dayTemplate.id, dayTemplate],
+    [offTemplate.id, offTemplate],
+  ]);
+
+  const check1: FinanceCheck = {
+    id: 'check-1',
+    name: 'Paycheck 1',
+    startDate: '2026-11-01',
+    endDate: '2026-11-14',
+    color: 'purple',
+    templateId: 'template-paycheck-1',
+    manualAmountOverride: null,
+    sortOrder: 1,
+  };
+
+  const check2: FinanceCheck = {
+    id: 'check-2',
+    name: 'Paycheck 2',
+    startDate: '2026-11-15',
+    endDate: '2026-11-28',
+    color: 'blue',
+    templateId: 'template-paycheck-2',
+    manualAmountOverride: null,
+    sortOrder: 2,
+  };
+
+  describe('non-overlap detection & auto-chaining', () => {
+    it('allows adjacent touching boundaries (Nov 14 and Nov 15) and rejects overlaps', () => {
+      expect(hasDateRangeOverlap('2026-11-15', '2026-11-28', [check1])).toBe(false);
+      expect(hasDateRangeOverlap('2026-10-18', '2026-10-31', [check1])).toBe(false);
+
+      // Partial overlap
+      expect(findOverlappingCheck('2026-11-10', '2026-11-20', [check1])?.id).toBe('check-1');
+      // Full containment
+      expect(findOverlappingCheck('2026-10-25', '2026-11-20', [check1])?.id).toBe('check-1');
+      // Single boundary day overlap
+      expect(findOverlappingCheck('2026-11-14', '2026-11-20', [check1])?.id).toBe('check-1');
+      // Excluding itself succeeds when editing same range
+      expect(hasDateRangeOverlap('2026-11-01', '2026-11-14', [check1], 'check-1')).toBe(false);
+      // Reversed dates invalid
+      expect(hasDateRangeOverlap('2026-11-20', '2026-11-15', [])).toBe(true);
     });
 
-    it('rejects invalid dates and non-integer steps', () => {
-      expect(() => stepPayday('2026-02-30', 1)).toThrow(RangeError);
-      expect(() => stepPayday('2026-11-06', 1.5)).toThrow(RangeError);
-    });
-  });
+    it('enforces forward lock in create mode and per-other-check locking in edit mode', () => {
+      // Empty list allows any valid date in create mode
+      expect(isDateSelectableForCheck('2026-11-01', [], 'create')).toBe(true);
 
-  describe('getPaycheckSlotForDate', () => {
-    it('classifies 1st as A, 2nd as B, and 3rd in a 3-paycheck month as C', () => {
-      const anchor = '2026-11-06';
-      expect(getPaycheckSlotForDate(anchor, '2026-11-06')).toBe('A');
-      expect(getPaycheckSlotForDate(anchor, '2026-11-20')).toBe('B');
-      expect(getPaycheckSlotForDate(anchor, '2026-12-04')).toBe('A');
-      expect(getPaycheckSlotForDate(anchor, '2026-12-18')).toBe('B');
+      // When check2 (Nov 15..28) exists, create mode locks everything <= Nov 28
+      expect(isDateSelectableForCheck('2026-11-01', [check2], 'create')).toBe(false);
+      expect(isDateSelectableForCheck('2026-11-14', [check2], 'create')).toBe(false);
+      expect(isDateSelectableForCheck('2026-11-28', [check2], 'create')).toBe(false);
+      expect(isDateSelectableForCheck('2026-11-29', [check2], 'create')).toBe(true);
 
-      // January 2027 has 3 biweekly paydays: Jan 1, Jan 15, Jan 29
-      expect(getPaycheckSlotForDate(anchor, '2027-01-01')).toBe('A');
-      expect(getPaycheckSlotForDate(anchor, '2027-01-15')).toBe('B');
-      expect(getPaycheckSlotForDate(anchor, '2027-01-29')).toBe('C');
-    });
-
-    it('handles dates prior to anchorPaydayDate accurately (negative modulo)', () => {
-      const anchor = '2026-11-06';
-      expect(getPaycheckSlotForDate(anchor, '2026-10-09')).toBe('A');
-      expect(getPaycheckSlotForDate(anchor, '2026-10-23')).toBe('B');
-
-      // July 2026 has 3 paydays on this cadence: Jul 3, Jul 17, Jul 31
-      expect(getPaycheckSlotForDate(anchor, '2026-07-03')).toBe('A');
-      expect(getPaycheckSlotForDate(anchor, '2026-07-17')).toBe('B');
-      expect(getPaycheckSlotForDate(anchor, '2026-07-31')).toBe('C');
-    });
-  });
-
-  describe('getNearestPayday & getMostRecentFriday', () => {
-    it('returns the most recent or current payday on or before referenceDate', () => {
-      const anchor = '2026-11-06';
-      expect(getNearestPayday(anchor, '2026-11-06')).toBe('2026-11-06');
-      expect(getNearestPayday(anchor, '2026-11-19')).toBe('2026-11-06');
-      expect(getNearestPayday(anchor, '2026-11-20')).toBe('2026-11-20');
-      expect(getNearestPayday(anchor, '2026-11-05')).toBe('2026-10-23');
-      expect(getNearestPayday(anchor, '2026-10-23')).toBe('2026-10-23');
-      expect(getNearestPayday(anchor, '2026-10-22')).toBe('2026-10-09');
+      // Edit mode excluding check1 locks check2 dates while allowing check1 and open gap dates
+      expect(isDateSelectableForCheck('2026-11-01', [check1, check2], 'edit', check1.id)).toBe(
+        true,
+      );
+      expect(isDateSelectableForCheck('2026-11-15', [check1, check2], 'edit', check1.id)).toBe(
+        false,
+      );
+      expect(isDateSelectableForCheck('2026-11-28', [check1, check2], 'edit', check1.id)).toBe(
+        false,
+      );
+      expect(isDateSelectableForCheck('2026-11-29', [check1, check2], 'edit', check1.id)).toBe(
+        true,
+      );
     });
 
-    it('computes default finance settings anchored to most recent Friday', () => {
-      expect(getMostRecentFriday('2026-11-06')).toBe('2026-11-06');
-      expect(getMostRecentFriday('2026-12-02')).toBe('2026-11-27');
-      expect(defaultFinanceSettings('2026-12-02')).toEqual({
-        id: 'default',
-        anchorPaydayDate: '2026-11-27',
-        defaultPaycheckAmount: 2500,
+    it('chains new checks directly after latest endDate + 1 and respects empty/fixed template defaults', () => {
+      const customTpl: FinanceCheckTemplate = {
+        id: 'tpl-semi',
+        name: '1st Half',
+        color: 'emerald',
+        defaultDurationDays: 15,
+        defaultStartDay: 1,
+        defaultEndDay: 15,
+        sortOrder: 1,
+      };
+
+      expect(suggestNextCheckRange([], '2026-11-10')).toEqual({
+        startDate: '2026-11-01',
+        endDate: '2026-11-14',
+      });
+
+      expect(suggestNextCheckRange([], '2026-11-10', customTpl)).toEqual({
+        startDate: '2026-11-01',
+        endDate: '2026-11-15',
+      });
+
+      // Chaining from Check 1 ends Nov 14 -> Nov 15..Nov 28
+      expect(suggestNextCheckRange([check1], '2026-11-10')).toEqual({
+        startDate: '2026-11-15',
+        endDate: '2026-11-28',
+      });
+
+      // Clamping when tapping a date before a future check
+      const clamped = clampEndDateToNextCheck('2026-11-01', '2026-11-20', [check2]);
+      expect(clamped.endDate).toBe('2026-11-14');
+      expect(clamped.clampedBy?.id).toBe('check-2');
+
+      expect(suggestRangeFromStartDate('2026-11-05', [check2], 14)).toEqual({
+        startDate: '2026-11-05',
+        endDate: '2026-11-14',
       });
     });
   });
 
-  describe('computePaycheckSummary & money helpers', () => {
-    it('computes fixed and percentage items, running balances, daily allowance, and percentages', () => {
-      const items: readonly PaycheckItem[] = [
-        makeItem({ id: 'b2', name: 'Groceries', value: 350, isPaid: false, sortOrder: 2 }),
-        makeItem({ id: 'b1', name: 'Send Home', value: 1500, isPaid: true, sortOrder: 1 }),
+  describe('calendar snake-bar segment classification', () => {
+    it('classifies single, start, middle, end, and week row boundary flags accurately', () => {
+      const singleCheck: FinanceCheck = {
+        ...check1,
+        id: 'single',
+        startDate: '2026-11-03',
+        endDate: '2026-11-03',
+      };
+      // November 2026 starts on Sunday (col 0 on Sunday week start)
+      expect(
+        getCalendarDayCheckMeta('2026-11-03', [singleCheck], { weekStart: 0 }),
+      ).toMatchObject({ position: 'single', isRowStart: false, isRowEnd: false });
+
+      // Multi-week range: Sun Nov 1 to Sat Nov 14
+      expect(getCalendarDayCheckMeta('2026-11-01', [check1], { weekStart: 0 })).toMatchObject({
+        position: 'start',
+        isRowStart: true,
+        isRowEnd: false,
+      });
+      expect(getCalendarDayCheckMeta('2026-11-07', [check1], { weekStart: 0 })).toMatchObject({
+        position: 'middle',
+        isRowStart: false,
+        isRowEnd: true,
+      });
+      expect(getCalendarDayCheckMeta('2026-11-08', [check1], { weekStart: 0 })).toMatchObject({
+        position: 'middle',
+        isRowStart: true,
+        isRowEnd: false,
+      });
+      expect(getCalendarDayCheckMeta('2026-11-14', [check1], { weekStart: 0 })).toMatchObject({
+        position: 'end',
+        isRowStart: false,
+        isRowEnd: true,
+      });
+      expect(getCalendarDayCheckMeta('2026-11-15', [check1], { weekStart: 0 })).toBeNull();
+    });
+  });
+
+  describe('live shift earnings query matching Stats calculation', () => {
+    const makeDayShift = (id: string, date: ResolvedShift['date']): ResolvedShift => ({
+      id,
+      date,
+      templateId: dayTemplate.id,
+      name: 'Day',
+      icon: 'sun',
+      color: '#F59E0B',
+      isOff: false,
+      startsAt: new Date(`${date}T07:00:00`).getTime(),
+      endsAt: new Date(`${date}T19:00:00`).getTime(),
+      breakMinutes: 60, // 11h net * $40/hr = $440.00 per shift
+      notes: '',
+      origin: 'manual',
+      rotationId: null,
+      reminderOverride: null,
+    });
+
+    it('matches Stats computeMonthlyStats to the penny for [startDate, endDate] and respects overrides', () => {
+      const shifts: ResolvedShift[] = [
+        makeDayShift('s-before', '2026-10-31'),
+        makeDayShift('s-1', '2026-11-01'),
+        makeDayShift('s-2', '2026-11-05'),
+        makeDayShift('s-3', '2026-11-14'),
+        {
+          ...makeDayShift('s-off', '2026-11-06'),
+          templateId: offTemplate.id,
+          name: 'Off',
+          isOff: true,
+        },
+        makeDayShift('s-after', '2026-11-15'),
       ];
 
-      const summary = computePaycheckSummary(2500, items);
-      expect(summary.items.map((r) => [r.item.id, r.resolvedAmount, r.balanceAfter])).toEqual([
-        ['b1', 1500, 1000],
-        ['b2', 350, 650],
-      ]);
-      expect(summary).toMatchObject({
-        amount: 2500,
-        totalAllocated: 1850,
-        totalPaid: 1500,
-        totalUnpaid: 350,
-        remainingBalance: 650,
-        isOverdrawn: false,
-        dailyAllowance: 46.42,
-        paidPct: 60,
-        unpaidPct: 14,
-        leftPct: 26,
-      });
+      const inRange = shifts.filter((s) => s.date >= '2026-11-01' && s.date <= '2026-11-14');
+      const statsExpected = computeMonthlyStats(inRange, templatesById, { scope: 'full-month' });
+      const checkIncome = computeCheckShiftIncome(check1, shifts, templatesById);
+
+      expect(checkIncome.shiftCount).toBe(3);
+      expect(checkIncome.totalHours).toBe(33);
+      expect(checkIncome.autoShiftIncome).toBe(statsExpected.totalEstimatedEarnings);
+      expect(checkIncome.autoShiftIncome).toBe(1320);
+      expect(checkIncome.effectiveIncome).toBe(1320);
+      expect(checkIncome.isManualOverride).toBe(false);
+
+      // Manual override leaves queried stats visible while replacing effectiveIncome
+      const manualIncome = computeCheckShiftIncome(
+        { ...check1, manualAmountOverride: 1840 },
+        shifts,
+        templatesById,
+      );
+      expect(manualIncome.isManualOverride).toBe(true);
+      expect(manualIncome.autoShiftIncome).toBe(1320);
+      expect(manualIncome.effectiveIncome).toBe(1840);
     });
 
-    it('resolves percentage items with roundCents and handles overdrawn & zero paychecks', () => {
-      expect(roundCents(1.005)).toBe(1.01);
-      const pctItem = makeItem({
-        id: 'pct',
-        name: 'Savings',
-        valueMode: 'percentage',
-        value: 10,
-        isPaid: false,
-        sortOrder: 1,
-      });
-      const fixedItem = makeItem({
-        id: 'rent',
-        name: 'Rent',
-        valueMode: 'fixed',
-        value: 2600,
-        isPaid: true,
-        sortOrder: 2,
-      });
-
-      const overdrawn = computePaycheckSummary(2500, [pctItem, fixedItem]);
-      expect(overdrawn.items[0]?.resolvedAmount).toBe(250);
-      expect(overdrawn.items[0]?.balanceAfter).toBe(2250);
-      expect(overdrawn.items[1]?.balanceAfter).toBe(-350);
-      expect(overdrawn).toMatchObject({
-        totalAllocated: 2850,
-        totalPaid: 2600,
-        totalUnpaid: 250,
-        remainingBalance: -350,
-        isOverdrawn: true,
-        dailyAllowance: 0,
-        paidPct: 100,
-        unpaidPct: 0,
-        leftPct: 0,
-      });
-
-      const zeroCheck = computePaycheckSummary(0, [makeItem({ value: 100 })]);
-      expect(zeroCheck).toMatchObject({
-        remainingBalance: -100,
-        isOverdrawn: true,
-        dailyAllowance: 0,
-        paidPct: 0,
-        unpaidPct: 0,
-        leftPct: 0,
-      });
-    });
-
-    it('previews live remaining balance when adding or editing an item', () => {
-      const existing = [makeItem({ id: 'b1', value: 1000 })];
-      const draft = {
-        name: 'Phone',
-        category: 'bill' as const,
-        valueMode: 'percentage' as const,
-        value: 10,
-        icon: 'wifi',
-        color: 'Sky',
+    it('accepts raw persisted Shift[] rows directly', () => {
+      const rawShift: Shift = {
+        id: 'raw-1',
+        date: '2026-11-02',
+        templateId: dayTemplate.id,
+        name: 'Day',
+        icon: 'sun',
+        color: '#F59E0B',
+        isOff: false,
+        startsAt: new Date('2026-11-02T07:00:00').getTime(),
+        endsAt: new Date('2026-11-02T19:00:00').getTime(),
+        breakMinutes: 60,
+        notes: '',
+        source: 'manual',
+        rotationId: null,
+        reminderOverride: null,
+        createdAt: 1,
+        updatedAt: 1,
       };
-      expect(previewRemainingBalance(2500, existing, draft)).toBe(1250);
-      expect(previewRemainingBalance(2500, existing, draft, 'b1')).toBe(2250);
+      const result = computeCheckShiftIncome(check1, [rawShift], templatesById);
+      expect(result.shiftCount).toBe(1);
+      expect(result.effectiveIncome).toBe(440);
+    });
+  });
+
+  describe('check waterfall summary and validation', () => {
+    it('computes waterfall running balance, daily allowance, percentages, and previews cleanly', () => {
+      const items: FinanceCheckItem[] = [
+        {
+          id: 'b1',
+          checkId: 'check-1',
+          templateItemId: null,
+          name: 'Send Money Home',
+          category: 'remittance',
+          valueMode: 'fixed',
+          value: 1500,
+          icon: 'send',
+          color: 'purple',
+          isPaid: true,
+          sortOrder: 1,
+        },
+        {
+          id: 'b2',
+          checkId: 'check-1',
+          templateItemId: null,
+          name: 'Savings',
+          category: 'savings',
+          valueMode: 'percentage',
+          value: 14, // 14% of 2500 = 350
+          icon: 'shield',
+          color: 'emerald',
+          isPaid: false,
+          sortOrder: 2,
+        },
+      ];
+
+      const summary = computeCheckSummary(2500, items, check1);
+      expect(summary.dayCount).toBe(14);
+      expect(summary.totalPaid).toBe(1500);
+      expect(summary.totalUnpaid).toBe(350);
+      expect(summary.totalAllocated).toBe(1850);
+      expect(summary.remainingBalance).toBe(650);
+      expect(summary.dailyAllowance).toBe(46.42);
+      expect(summary.paidPct).toBe(60);
+      expect(summary.unpaidPct).toBe(14);
+      expect(summary.leftPct).toBe(26);
+
+      expect(summary.items[0]?.balanceAfter).toBe(1000);
+      expect(summary.items[1]?.resolvedAmount).toBe(350);
+      expect(summary.items[1]?.balanceAfter).toBe(650);
+
+      const preview = previewRemainingBalance(
+        2500,
+        items,
+        {
+          name: 'Phone',
+          category: 'bill',
+          valueMode: 'fixed',
+          value: 90,
+          icon: 'wifi',
+          color: 'blue',
+        },
+      );
+      expect(preview).toBe(560);
     });
 
-    it('parses valid currency amounts and validates backups', () => {
-      expect(parseAmount('0')).toBe(0);
-      expect(parseAmount(' .25 ')).toBe(0.25);
-      for (const bad of ['', '-5', '12.345', '1e4', '999999999999999999']) {
-        expect(parseAmount(bad)).toBeNull();
-      }
+    it('rejects overlapping checks in backup validation and invalid ranges in isFinanceCheck', () => {
+      expect(isFinanceCheck({ ...check1, startDate: '2026-11-20', endDate: '2026-11-10' })).toBe(false);
 
-      const validBackup: FinanceBackup = {
-        settings: { id: 'default', anchorPaydayDate: '2026-11-06', defaultPaycheckAmount: 2500 },
-        presets: [
+      const overlappingBackup: FinanceBackup = {
+        checkTemplates: [],
+        templateItems: [],
+        checks: [
+          check1,
           {
-            id: 'p1',
-            slot: 'A',
-            name: 'Phone',
-            category: 'bill',
-            valueMode: 'fixed',
-            value: 90,
-            icon: 'wifi',
-            color: 'Sky',
-            sortOrder: 1,
-            isActive: true,
+            ...check2,
+            startDate: '2026-11-14', // overlaps Nov 14 boundary
           },
         ],
-        paychecks: [
-          {
-            paycheckKey: '2026-11-06',
-            slot: 'A',
-            amount: 2500,
-            isCustomAmount: false,
-            isInitialized: true,
-          },
-        ],
-        items: [makeItem({ paycheckKey: '2026-11-06' })],
+        checkItems: [],
       };
-      expect(isFinanceBackup(validBackup)).toBe(true);
-      expect(
-        isFinanceBackup({
-          ...validBackup,
-          items: [makeItem({ paycheckKey: '2026-11-20' })],
-        }),
-      ).toBe(false);
+      expect(isFinanceBackup(overlappingBackup)).toBe(false);
     });
   });
 });

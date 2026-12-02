@@ -72,12 +72,13 @@ jest.mock('@/db', () => ({
     finance: {
       backup: () => mockBackup(),
       restore: (data: FinanceBackup) => mockRestore(data),
-      getOrCreateSettings: jest.fn().mockResolvedValue({
-        id: 'default',
-        anchorPaydayDate: '2026-11-06',
-        defaultPaycheckAmount: 2500,
+      seedTemplatesIfEmpty: jest.fn().mockResolvedValue(undefined),
+      loadAll: jest.fn().mockResolvedValue({
+        checkTemplates: [],
+        templateItems: [],
+        checks: [],
+        checkItems: [],
       }),
-      seedPresetsIfEmpty: jest.fn().mockResolvedValue([]),
     },
   },
 }));
@@ -108,22 +109,21 @@ describe('bootstrap exportFullBackup and restoreDatabaseAndStores', () => {
   };
 
   const finance: FinanceBackup = {
-    settings: {
-      id: 'default',
-      anchorPaydayDate: '2026-11-06',
-      defaultPaycheckAmount: 2500,
-    },
-    presets: [],
-    paychecks: [
+    checkTemplates: [],
+    templateItems: [],
+    checks: [
       {
-        paycheckKey: '2026-11-06',
-        slot: 'A',
-        amount: 4000,
-        isCustomAmount: true,
-        isInitialized: true,
+        id: 'chk-1',
+        name: 'Paycheck 1',
+        startDate: '2026-11-01',
+        endDate: '2026-11-14',
+        color: 'purple',
+        templateId: null,
+        manualAmountOverride: 4000,
+        sortOrder: 1,
       },
     ],
-    items: [],
+    checkItems: [],
   };
   beforeEach(() => {
     jest.clearAllMocks();

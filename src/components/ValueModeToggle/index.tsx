@@ -40,11 +40,7 @@ export function ValueModeToggle({ value, onChange }: ValueModeToggleProps): Reac
             hitSlop={styles.hitSlop}
             style={[styles.pill, isSelected && styles.pillSelected]}
           >
-            <Text
-              variant="caption"
-              weight="semibold"
-              tone={isSelected ? 'onAccent' : 'muted'}
-            >
+            <Text variant="bodySmall" weight="semibold" tone={isSelected ? 'onAccent' : 'muted'}>
               {option.label}
             </Text>
           </Pressable>
@@ -60,15 +56,15 @@ const useStyles = makeStyles((theme) => ({
     alignItems: 'center',
     gap: theme.spacing.xs,
     padding: theme.spacing.xs,
-    borderRadius: theme.radius.sm,
-    backgroundColor: theme.colors.surface,
+    borderRadius: theme.radius.md,
+    backgroundColor: theme.colors.surfaceRaised,
     borderWidth: theme.sizes.hairline,
     borderColor: theme.colors.border,
   },
   pill: {
-    paddingHorizontal: theme.spacing.sm,
-    paddingVertical: theme.spacing.xs,
-    borderRadius: theme.radius.xs,
+    paddingHorizontal: theme.spacing.md,
+    paddingVertical: theme.spacing.sm,
+    borderRadius: theme.radius.sm,
   },
   pillSelected: {
     backgroundColor: theme.colors.accent,

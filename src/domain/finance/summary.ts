@@ -1,35 +1,42 @@
-import { BIWEEKLY_DAYS, roundCents, toCents } from './money';
+import { daysBetween } from '../dates';
+import { roundCents, toCents } from './money';
 import type {
+  CheckSummary,
+  CheckSummaryItem,
   FinanceAllocationFields,
-  PaycheckItem,
-  PaycheckSummary,
-  PaycheckSummaryItem,
+  FinanceCheck,
+  FinanceCheckItem,
 } from './types';
 
-function resolveItemCents(amount: number, item: FinanceAllocationFields): number {
+export function resolveAllocationCents(
+  incomeAmount: number,
+  item: FinanceAllocationFields,
+): number {
   if (item.valueMode === 'fixed') {
     return toCents(item.value);
   }
-  return toCents(roundCents(amount * (item.value / 100)));
+  return toCents(roundCents(incomeAmount * (item.value / 100)));
 }
 
 /**
  * Computes resolved dollar amounts, running balanceAfter per item in sortOrder,
- * paid/unpaid/remaining totals, daily 14-day allowance, and progress bar percentages.
+ * paid/unpaid/remaining totals, dynamic date-range daily allowance, and bar percentages.
  */
-export function computePaycheckSummary(
-  amount: number,
-  items: readonly PaycheckItem[],
-): PaycheckSummary {
-  const amountCents = toCents(amount);
+export function computeCheckSummary(
+  effectiveIncome: number,
+  items: readonly FinanceCheckItem[],
+  range: Pick<FinanceCheck, 'startDate' | 'endDate'>,
+): CheckSummary {
+  const incomeCents = toCents(effectiveIncome);
   const sorted = [...items].sort((a, b) => a.sortOrder - b.sortOrder || a.id.localeCompare(b.id));
+  const dayCount = Math.max(1, daysBetween(range.startDate, range.endDate) + 1);
 
-  let runningCents = amountCents;
+  let runningCents = incomeCents;
   let paidCents = 0;
   let unpaidCents = 0;
 
-  const summaryItems: PaycheckSummaryItem[] = sorted.map((item) => {
-    const itemCents = resolveItemCents(amount, item);
+  const summaryItems: CheckSummaryItem[] = sorted.map((item) => {
+    const itemCents = resolveAllocationCents(effectiveIncome, item);
     runningCents -= itemCents;
     if (item.isPaid) {
       paidCents += itemCents;
@@ -44,31 +51,32 @@ export function computePaycheckSummary(
   });
 
   const totalAllocatedCents = paidCents + unpaidCents;
-  const remainingCents = amountCents - totalAllocatedCents;
-  const dailyCents = remainingCents > 0 ? Math.floor(remainingCents / BIWEEKLY_DAYS) : 0;
+  const remainingCents = incomeCents - totalAllocatedCents;
+  const dailyCents = remainingCents > 0 ? Math.floor(remainingCents / dayCount) : 0;
 
   let paidPct = 0;
   let unpaidPct = 0;
   let leftPct = 0;
 
-  if (amountCents > 0) {
-    const fundedPaidCents = Math.min(paidCents, amountCents);
-    const fundedUnpaidCents = Math.min(unpaidCents, Math.max(0, amountCents - fundedPaidCents));
+  if (incomeCents > 0) {
+    const fundedPaidCents = Math.min(paidCents, incomeCents);
+    const fundedUnpaidCents = Math.min(unpaidCents, Math.max(0, incomeCents - fundedPaidCents));
     const fundedLeftCents = Math.max(0, remainingCents);
 
-    paidPct = (fundedPaidCents * 100) / amountCents;
-    unpaidPct = (fundedUnpaidCents * 100) / amountCents;
-    leftPct = (fundedLeftCents * 100) / amountCents;
+    paidPct = (fundedPaidCents * 100) / incomeCents;
+    unpaidPct = (fundedUnpaidCents * 100) / incomeCents;
+    leftPct = (fundedLeftCents * 100) / incomeCents;
   }
 
   return {
-    amount: amountCents / 100,
+    effectiveIncome: incomeCents / 100,
     items: summaryItems,
     totalAllocated: totalAllocatedCents / 100,
     totalPaid: paidCents / 100,
     totalUnpaid: unpaidCents / 100,
     remainingBalance: remainingCents / 100,
     isOverdrawn: remainingCents < 0,
+    dayCount,
     dailyAllowance: dailyCents / 100,
     paidPct,
     unpaidPct,
@@ -77,18 +85,18 @@ export function computePaycheckSummary(
 }
 
 /**
- * Computes the live remaining balance when adding or editing a bill in BillEditorSheet.
+ * Computes the live remaining balance when adding or editing a bill in BillEditorModal.
  */
 export function previewRemainingBalance(
-  amount: number,
-  items: readonly PaycheckItem[],
+  effectiveIncome: number,
+  items: readonly FinanceCheckItem[],
   draft: FinanceAllocationFields,
   editingItemId?: string,
 ): number {
-  const amountCents = toCents(amount);
+  const incomeCents = toCents(effectiveIncome);
   const otherAllocatedCents = items
     .filter((item) => item.id !== editingItemId)
-    .reduce((sum, item) => sum + resolveItemCents(amount, item), 0);
-  const draftCents = resolveItemCents(amount, draft);
-  return (amountCents - otherAllocatedCents - draftCents) / 100;
+    .reduce((sum, item) => sum + resolveAllocationCents(effectiveIncome, item), 0);
+  const draftCents = resolveAllocationCents(effectiveIncome, draft);
+  return (incomeCents - otherAllocatedCents - draftCents) / 100;
 }

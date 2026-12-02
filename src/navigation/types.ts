@@ -28,11 +28,7 @@ export type RootStackParamList = {
       }
     | undefined;
   readonly [ROOT_ROUTES.REMINDER_SETTINGS]: undefined;
-  readonly [ROOT_ROUTES.PRESETS_MANAGER]:
-    | {
-        readonly paycheckKey?: LocalDate | undefined;
-      }
-    | undefined;
+  readonly [ROOT_ROUTES.FINANCE_TEMPLATES]: undefined;
 };
 
 export type RootStackScreenProps<T extends keyof RootStackParamList> = NativeStackScreenProps<

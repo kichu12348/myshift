@@ -22,11 +22,16 @@ export {
   type InlineSegmentedControlProps,
   type SegmentedOption,
 } from './InlineSegmentedControl';
-export { FinanceSheet, type FinanceSheetProps } from './FinanceSheet';
+export { FinanceDialog, type FinanceDialogProps } from './FinanceDialog';
+export { FinanceModal, type FinanceModalProps } from './FinanceModal';
 export { FinanceField, type FinanceFieldProps } from './FinanceField';
 export {
-  FinanceAppearancePicker,
+  CheckColorPicker,
   resolveFinanceColor,
+  type CheckColorPickerProps,
+} from './CheckColorPicker';
+export {
+  FinanceAppearancePicker,
   type FinanceAppearancePickerProps,
 } from './FinanceAppearancePicker';
 export { ValueModeToggle, type ValueModeToggleProps } from './ValueModeToggle';

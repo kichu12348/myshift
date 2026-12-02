@@ -38,22 +38,24 @@ export function FinanceField({
       <Text variant="bodySmall" weight="semibold">
         {label}
       </Text>
-      <View style={styles.box}>
-        {prefix !== undefined ? (
-          <Text variant="body" weight="semibold" tone="muted">
-            {prefix}
-          </Text>
-        ) : null}
-        <TextInput
-          accessibilityLabel={accessibilityLabel ?? label}
-          value={value}
-          onChangeText={onChangeText}
-          placeholder={placeholder}
-          placeholderTextColor={theme.colors.textMuted}
-          keyboardType={numeric ? 'decimal-pad' : 'default'}
-          autoFocus={autoFocus}
-          style={[styles.input, numeric && styles.tabular]}
-        />
+      <View style={styles.inputRow}>
+        <View style={styles.box}>
+          {prefix !== undefined ? (
+            <Text variant="body" weight="semibold" tone="muted">
+              {prefix}
+            </Text>
+          ) : null}
+          <TextInput
+            accessibilityLabel={accessibilityLabel ?? label}
+            value={value}
+            onChangeText={onChangeText}
+            placeholder={placeholder}
+            placeholderTextColor={theme.colors.textMuted}
+            keyboardType={numeric ? 'decimal-pad' : 'default'}
+            autoFocus={autoFocus}
+            style={[styles.input, numeric && styles.tabular]}
+          />
+        </View>
         {trailing}
       </View>
     </View>
@@ -62,22 +64,28 @@ export function FinanceField({
 
 const useStyles = makeStyles((theme) => ({
   field: {
-    gap: theme.spacing.xs,
+    gap: theme.spacing.sm,
+  },
+  inputRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.sm,
   },
   box: {
+    flex: theme.sizes.flexUnit,
     flexDirection: 'row',
     alignItems: 'center',
     gap: theme.spacing.sm,
     paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.sm,
-    borderRadius: theme.radius.sm,
+    paddingVertical: theme.spacing.md,
+    borderRadius: theme.radius.md,
     backgroundColor: theme.colors.surfaceRaised,
     borderWidth: theme.sizes.hairline,
     borderColor: theme.colors.border,
   },
   input: {
     flex: theme.sizes.flexUnit,
-    paddingVertical: theme.spacing.xs,
+    paddingVertical: 0,
     color: theme.colors.text,
     fontSize: theme.typography.size.body,
   },

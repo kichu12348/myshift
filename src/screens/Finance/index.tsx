@@ -1,115 +1,59 @@
-import { useCallback, useEffect, useMemo, useState, type ReactElement } from 'react';
+import { useState, type ReactElement } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
-import { useFocusEffect, useNavigation } from '@react-navigation/native';
+import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Text } from '@/components';
+import { Button, Card, Text } from '@/components';
 import { ROOT_ROUTES } from '@/constants/routes';
-import {
-  computePaycheckSummary,
-  getMostRecentFriday,
-  getNearestPayday,
-  getPaycheckSlotForDate,
-  stepPayday,
-  type LocalDate,
-  type PaycheckItem,
-} from '@/domain';
-import { useFinanceAction, useToday } from '@/hooks';
+import type { FinanceCheckItem } from '@/domain';
+import { useFinanceAction } from '@/hooks';
 import type { RootStackParamList } from '@/navigation/types';
-import {
-  selectCurrentPaycheck,
-  selectFinanceError,
-  selectFinanceSettings,
-  selectFinanceStatus,
-  selectPaycheckItems,
-  useFinanceStore,
-} from '@/store';
+import { useFinanceStore } from '@/store';
 import { makeStyles } from '@/theme';
-import { BillEditorSheet } from './components/BillEditorSheet';
-import { EditPaycheckAmountSheet } from './components/EditPaycheckAmountSheet';
+import { ActiveCheckSwitcher } from './components/ActiveCheckSwitcher';
+import { BillEditorModal } from './components/BillEditorModal';
+import { CheckCalendarModal, type CalendarModalInitialMode } from './components/CheckCalendarModal';
+import { CheckHeroCard } from './components/CheckHeroCard';
+import { CheckItemsList } from './components/CheckItemsList';
+import { EditCheckIncomeModal } from './components/EditCheckIncomeModal';
 import { FinanceHeader } from './components/FinanceHeader';
-import { PaycheckHeroCard } from './components/PaycheckHeroCard';
-import { PaycheckItemsList } from './components/PaycheckItemsList';
-import { PaycheckNavigator } from './components/PaycheckNavigator';
-import { PaydaySetupSheet } from './components/PaydaySetupSheet';
-import { SwitchPresetSheet } from './components/SwitchPresetSheet';
+import { useFinanceScreenData } from './hooks/useFinanceScreenData';
 
-type BillModalState = { readonly mode: 'add' } | { readonly mode: 'edit'; readonly item: PaycheckItem };
+type BillModalState =
+  { readonly mode: 'add' } | { readonly mode: 'edit'; readonly item: FinanceCheckItem };
 
 export function FinanceScreen(): ReactElement {
-  const today = useToday();
   const insets = useSafeAreaInsets();
   const styles = useStyles();
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
-
-  const settings = useFinanceStore(selectFinanceSettings);
-  const paycheck = useFinanceStore(selectCurrentPaycheck);
-  const items = useFinanceStore(selectPaycheckItems);
-  const status = useFinanceStore(selectFinanceStatus);
-  const error = useFinanceStore(selectFinanceError);
-
-  const [selectedKey, setSelectedKey] = useState<LocalDate | null>(null);
-  const [amountSheetOpen, setAmountSheetOpen] = useState(false);
-  const [setupSheetOpen, setSetupSheetOpen] = useState(false);
-  const [presetSheetOpen, setPresetSheetOpen] = useState(false);
-  const [billModal, setBillModal] = useState<BillModalState | null>(null);
   const toggleAction = useFinanceAction();
+  const data = useFinanceScreenData();
 
-  const anchorDate = settings?.anchorPaydayDate ?? getMostRecentFriday(today);
-  const currentNearestPayday = useMemo(() => getNearestPayday(anchorDate, today), [anchorDate, today]);
-  const activeKey = selectedKey ?? currentNearestPayday;
-  const activeSlot =
-    paycheck?.paycheckKey === activeKey
-      ? paycheck.slot
-      : getPaycheckSlotForDate(anchorDate, activeKey);
-
-  useEffect(() => {
-    if (selectedKey === null && settings !== null) {
-      setSelectedKey(getNearestPayday(settings.anchorPaydayDate, today));
-    }
-  }, [selectedKey, settings, today]);
-
-  const loadActivePaycheck = useCallback(() => {
-    void useFinanceStore.getState().ensurePaycheckLoaded(activeKey, today);
-  }, [activeKey, today]);
-
-  useFocusEffect(loadActivePaycheck);
-
-  const summary = useMemo(
-    () => (paycheck !== null ? computePaycheckSummary(paycheck.amount, items) : null),
-    [paycheck, items],
-  );
+  const [calendarMode, setCalendarMode] = useState<CalendarModalInitialMode | null>(null);
+  const [incomeSheetOpen, setIncomeSheetOpen] = useState(false);
+  const [billModal, setBillModal] = useState<BillModalState | null>(null);
 
   return (
     <View style={[styles.root, { paddingTop: insets.top }]}>
-      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        <FinanceHeader
-          onOpenPresets={() =>
-            navigation.navigate(ROOT_ROUTES.PRESETS_MANAGER, { paycheckKey: activeKey })
-          }
-          onOpenPaydaySetup={() => setSetupSheetOpen(true)}
-        />
-        <PaycheckNavigator
-          paycheckKey={activeKey}
-          slot={activeSlot}
-          isCurrent={activeKey === currentNearestPayday}
-          onStep={(delta) => setSelectedKey(stepPayday(activeKey, delta))}
-          onPressDate={() =>
-            activeKey !== currentNearestPayday
-              ? setSelectedKey(currentNearestPayday)
-              : setSetupSheetOpen(true)
-          }
-          onPressSlot={() => setPresetSheetOpen(true)}
-        />
-        {status === 'error' ? (
+      <FinanceHeader
+        onOpenCalendar={() => setCalendarMode('browse')}
+        onOpenTemplates={() => navigation.navigate(ROOT_ROUTES.FINANCE_TEMPLATES)}
+      />
+
+      <ScrollView
+        contentContainerStyle={styles.content}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+      >
+        {data.status === 'error' && data.checks.length === 0 ? (
           <View style={styles.errorBox}>
             <Text variant="bodySmall" tone="danger">
-              {error ?? 'Could not load paycheck'}
+              {data.error ?? 'Could not load finance data'}
             </Text>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Retry loading paycheck"
-              onPress={loadActivePaycheck}
+              accessibilityLabel="Retry loading finance"
+              onPress={() => void useFinanceStore.getState().initialize()}
               hitSlop={styles.hitSlop}
               style={styles.retryPill}
             >
@@ -118,21 +62,38 @@ export function FinanceScreen(): ReactElement {
               </Text>
             </Pressable>
           </View>
-        ) : paycheck !== null && summary !== null && paycheck.paycheckKey === activeKey ? (
+        ) : data.activeCheck === null || data.shiftIncome === null || data.summary === null ? (
+          <Card style={styles.emptyCard}>
+            <Text variant="title" weight="semibold">
+              No checks yet
+            </Text>
+            <Text variant="bodySmall" tone="muted">
+              Plan custom date-range budgets using your shift earnings or custom templates.
+            </Text>
+            <Button label="Plan First Check" onPress={() => setCalendarMode('create')} />
+          </Card>
+        ) : (
           <>
-            <PaycheckHeroCard
-              amount={paycheck.amount}
-              summary={summary}
-              onEditAmount={() => setAmountSheetOpen(true)}
+            <ActiveCheckSwitcher
+              check={data.activeCheck}
+              hasPrevious={data.hasPrevious}
+              hasNext={data.hasNext}
+              onStep={data.stepCheck}
+              onOpenCalendar={() => setCalendarMode('browse')}
+              onNewCheck={() => setCalendarMode('create')}
             />
-            <PaycheckItemsList
-              summary={summary}
+            <CheckHeroCard
+              check={data.activeCheck}
+              income={data.shiftIncome}
+              summary={data.summary}
+              onEditIncome={() => setIncomeSheetOpen(true)}
+            />
+            <CheckItemsList
+              summary={data.summary}
               onAdd={() => setBillModal({ mode: 'add' })}
               onEdit={(item) => setBillModal({ mode: 'edit', item })}
               onTogglePaid={(itemId) =>
-                void toggleAction.run(() =>
-                  useFinanceStore.getState().toggleItemPaid(paycheck.paycheckKey, itemId),
-                )
+                void toggleAction.run(() => useFinanceStore.getState().toggleCheckItemPaid(itemId))
               }
             />
             {toggleAction.error !== null ? (
@@ -141,32 +102,40 @@ export function FinanceScreen(): ReactElement {
               </Text>
             ) : null}
           </>
-        ) : null}
+        )}
       </ScrollView>
-      {amountSheetOpen && paycheck !== null ? (
-        <EditPaycheckAmountSheet paycheck={paycheck} onClose={() => setAmountSheetOpen(false)} />
+
+      {calendarMode !== null ? (
+        <CheckCalendarModal
+          visible
+          initialMode={calendarMode}
+          today={data.today}
+          weekStart={data.weekStart}
+          checks={data.checks}
+          checkTemplates={data.checkTemplates}
+          activeCheck={data.activeCheck}
+          resolvedShifts={data.resolvedShifts}
+          templatesById={data.templatesById}
+          onSelectCheckId={data.selectCheckId}
+          onClose={() => setCalendarMode(null)}
+        />
       ) : null}
-      {billModal !== null && paycheck !== null ? (
-        <BillEditorSheet
-          paycheck={paycheck}
-          items={items}
+
+      {incomeSheetOpen && data.activeCheck !== null && data.shiftIncome !== null ? (
+        <EditCheckIncomeModal
+          check={data.activeCheck}
+          income={data.shiftIncome}
+          onClose={() => setIncomeSheetOpen(false)}
+        />
+      ) : null}
+
+      {billModal !== null && data.activeCheck !== null && data.shiftIncome !== null ? (
+        <BillEditorModal
+          check={data.activeCheck}
+          effectiveIncome={data.shiftIncome.effectiveIncome}
+          items={data.activeItems}
           item={billModal.mode === 'edit' ? billModal.item : null}
           onClose={() => setBillModal(null)}
-        />
-      ) : null}
-      {setupSheetOpen && settings !== null ? (
-        <PaydaySetupSheet
-          settings={settings}
-          activePaycheckKey={activeKey}
-          onSavedAnchor={(nextAnchor) => setSelectedKey(nextAnchor)}
-          onClose={() => setSetupSheetOpen(false)}
-        />
-      ) : null}
-      {presetSheetOpen && paycheck !== null ? (
-        <SwitchPresetSheet
-          paycheckKey={paycheck.paycheckKey}
-          currentSlot={paycheck.slot}
-          onClose={() => setPresetSheetOpen(false)}
         />
       ) : null}
     </View>
@@ -179,24 +148,30 @@ const useStyles = makeStyles((theme) => ({
   root: {
     flex: theme.sizes.flexUnit,
     backgroundColor: theme.colors.background,
+    paddingHorizontal: theme.spacing.lg,
   },
   content: {
-    paddingHorizontal: theme.spacing.lg,
     paddingTop: theme.spacing.md,
-    paddingBottom: theme.spacing.xxxl + theme.sizes.tabBarHeight,
+    paddingBottom: theme.spacing.xxxl,
     gap: theme.spacing.lg,
   },
   errorBox: {
-    gap: theme.spacing.sm,
     alignItems: 'flex-start',
-  },
-  retryPill: {
-    paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.xs,
-    borderRadius: theme.radius.full,
-    backgroundColor: theme.colors.surfaceRaised,
+    gap: theme.spacing.sm,
+    padding: theme.spacing.md,
+    borderRadius: theme.radius.md,
+    backgroundColor: theme.colors.surface,
     borderWidth: theme.sizes.hairline,
     borderColor: theme.colors.border,
+  },
+  retryPill: {
+    paddingHorizontal: theme.spacing.lg,
+    paddingVertical: theme.sizes.pillPaddingVertical,
+    borderRadius: theme.radius.full,
+    backgroundColor: theme.colors.accentSoft,
+  },
+  emptyCard: {
+    gap: theme.spacing.md,
   },
   hitSlop: {
     top: theme.spacing.xs,

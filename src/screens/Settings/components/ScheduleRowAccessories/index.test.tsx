@@ -55,18 +55,15 @@ describe('ScheduleRowAccessories', () => {
 
   it('renders FinanceTemplatePreviewAccessory with active count', async () => {
     useFinanceStore.setState({
-      presets: [
+      checkTemplates: [
         {
-          id: 'preset-a-1',
-          slot: 'A',
-          name: 'Phone',
-          category: 'bill',
-          valueMode: 'fixed',
-          value: 90,
-          icon: 'wifi',
-          color: 'Sky',
+          id: 'tpl-finance-1',
+          name: 'Paycheck 1',
+          color: 'purple',
+          defaultDurationDays: 14,
+          defaultStartDay: null,
+          defaultEndDay: null,
           sortOrder: 1,
-          isActive: true,
         },
       ],
     });

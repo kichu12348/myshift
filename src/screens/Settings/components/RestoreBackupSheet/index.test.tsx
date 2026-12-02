@@ -95,49 +95,57 @@ describe('RestoreBackupSheet', () => {
     expect(onRestore).not.toHaveBeenCalled();
   });
 
-  it('displays finance presets and bills count in summary when present', async () => {
+  it('displays check templates and checks count in summary when present', async () => {
     const backupWithFinances: CreateBackupData = {
       ...sampleBackupData,
       finance: {
-        settings: {
-          id: 'default',
-          anchorPaydayDate: '2026-11-06',
-          defaultPaycheckAmount: 2500,
-        },
-        presets: [
+        checkTemplates: [
           {
-            id: 'fp-1',
-            slot: 'A',
-            name: 'Phone',
-            category: 'bill',
-            valueMode: 'fixed',
-            value: 90,
-            icon: 'wifi',
-            color: 'Sky',
+            id: 'tpl-1',
+            name: 'Paycheck 1',
+            color: 'purple',
+            defaultDurationDays: 14,
+            defaultStartDay: null,
+            defaultEndDay: null,
             sortOrder: 1,
-            isActive: true,
           },
         ],
-        paychecks: [
+        templateItems: [
           {
-            paycheckKey: '2026-11-06',
-            slot: 'A',
-            amount: 2500,
-            isCustomAmount: false,
-            isInitialized: true,
-          },
-        ],
-        items: [
-          {
-            id: 'fi-1',
-            paycheckKey: '2026-11-06',
-            presetId: 'fp-1',
+            id: 'ti-1',
+            templateId: 'tpl-1',
             name: 'Phone',
             category: 'bill',
             valueMode: 'fixed',
             value: 90,
             icon: 'wifi',
-            color: 'Sky',
+            color: 'blue',
+            sortOrder: 1,
+          },
+        ],
+        checks: [
+          {
+            id: 'chk-1',
+            name: 'Paycheck 1',
+            startDate: '2026-11-01',
+            endDate: '2026-11-14',
+            color: 'purple',
+            templateId: 'tpl-1',
+            manualAmountOverride: null,
+            sortOrder: 1,
+          },
+        ],
+        checkItems: [
+          {
+            id: 'ci-1',
+            checkId: 'chk-1',
+            templateItemId: 'ti-1',
+            name: 'Phone',
+            category: 'bill',
+            valueMode: 'fixed',
+            value: 90,
+            icon: 'wifi',
+            color: 'blue',
             isPaid: true,
             sortOrder: 1,
           },
@@ -160,7 +168,7 @@ describe('RestoreBackupSheet', () => {
     await fireEvent.press(validateButton);
 
     expect(screen.getByText('Backup Summary')).toBeTruthy();
-    expect(screen.getByText('• Finance Presets: 1')).toBeTruthy();
-    expect(screen.getByText('• Finance Bills: 1')).toBeTruthy();
+    expect(screen.getByText('• Check Templates: 1')).toBeTruthy();
+    expect(screen.getByText('• Finance Checks: 1')).toBeTruthy();
   });
 });

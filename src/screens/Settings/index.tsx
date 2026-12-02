@@ -190,15 +190,15 @@ export function SettingsScreen(): ReactElement {
           />
           <SettingsRow
             icon="bookmark"
-            title="Finance Presets"
-            subtitle="Manage recurring paycheck bills"
+            title="Check Templates"
+            subtitle="Manage custom paycheck templates"
             rightElement={<FinanceTemplatePreviewAccessory />}
             showChevron
             onPress={() => {
               haptics.selection();
-              navigation.navigate(ROOT_ROUTES.PRESETS_MANAGER);
+              navigation.navigate(ROOT_ROUTES.FINANCE_TEMPLATES);
             }}
-            accessibilityLabel="Finance Presets"
+            accessibilityLabel="Check Templates"
           />
           <SettingsRow
             icon="repeat"

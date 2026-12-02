@@ -1,5 +1,4 @@
-export const DEFAULT_FINANCE_PAYCHECK_AMOUNT = 2500;
-export const BIWEEKLY_DAYS = 14;
+export const DEFAULT_CHECK_DURATION_DAYS = 14;
 
 /**
  * Converts a dollar value into integer cents using symmetric epsilon nudging
@@ -27,4 +26,26 @@ export function parseAmount(text: string): number | null {
   }
   const value = Number(trimmed);
   return Number.isFinite(value) && Number.isSafeInteger(toCents(value)) ? value : null;
+}
+
+/**
+ * Parses a positive integer within optional inclusive [min, max] bounds, returning null on empty or invalid input.
+ */
+export function parseOptionalPositiveInt(
+  text: string,
+  min = 1,
+  max = 366,
+): number | null {
+  const trimmed = text.trim();
+  if (trimmed.length === 0) {
+    return null;
+  }
+  if (!/^\d+$/.test(trimmed)) {
+    return null;
+  }
+  const value = Number(trimmed);
+  if (!Number.isInteger(value) || value < min || value > max) {
+    return null;
+  }
+  return value;
 }

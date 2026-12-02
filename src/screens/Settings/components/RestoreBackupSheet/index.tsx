@@ -146,12 +146,12 @@ export function RestoreBackupSheet({
                 <Text variant="caption">• Shifts: {parsedPayload.shifts.length}</Text>
                 {parsedPayload.finance !== undefined ? (
                   <Text variant="caption">
-                    • Finance Presets: {parsedPayload.finance.presets.length}
+                    • Check Templates: {parsedPayload.finance.checkTemplates.length}
                   </Text>
                 ) : null}
                 {parsedPayload.finance !== undefined ? (
                   <Text variant="caption">
-                    • Finance Bills: {parsedPayload.finance.items.length}
+                    • Finance Checks: {parsedPayload.finance.checks.length}
                   </Text>
                 ) : null}
               </View>

@@ -1,24 +1,28 @@
-import { and, asc, eq, gt, gte } from 'drizzle-orm';
+import { asc, eq, inArray } from 'drizzle-orm';
 import {
-  getPaycheckSlotForDate,
+  findOverlappingCheck,
   isFinanceBackup,
-  isFinancePreset,
-  isFinanceSettings,
-  isPaycheck,
-  isPaycheckItem,
-  normalizedName,
+  isFinanceCheck,
+  isFinanceCheckItem,
+  isFinanceCheckTemplate,
+  isFinanceTemplateItem,
+  isValidDateRange,
+  sortChecksChronologically,
   type FinanceBackup,
-  type FinancePreset,
+  type FinanceCheck,
+  type FinanceCheckItem,
+  type FinanceCheckTemplate,
   type FinanceRepository,
-  type FinanceSettings,
-  type LoadedPaycheck,
-  type LocalDate,
-  type Paycheck,
-  type PaycheckItem,
+  type FinanceTemplateItem,
 } from '@/domain';
 import type { AppDatabase } from '../client';
 import { DataIntegrityError } from '../errors';
-import { financePaycheckItems, financePaychecks, financePresets, financeSettings } from '../schema';
+import {
+  financeCheckItems,
+  financeCheckTemplates,
+  financeChecks,
+  financeTemplateItems,
+} from '../schema';
 
 type Transaction = Parameters<Parameters<AppDatabase['transaction']>[0]>[0];
 
@@ -29,144 +33,66 @@ function checked<T>(value: unknown, guard: (v: unknown) => v is T, table: string
   return value;
 }
 
-export function mapFinanceSettings(row: typeof financeSettings.$inferSelect): FinanceSettings {
-  return checked(row, isFinanceSettings, 'finance_settings', row.id);
+export function mapFinanceCheckTemplate(
+  row: typeof financeCheckTemplates.$inferSelect,
+): FinanceCheckTemplate {
+  return checked(row, isFinanceCheckTemplate, 'finance_check_templates', row.id);
 }
 
-export function mapFinancePreset(row: typeof financePresets.$inferSelect): FinancePreset {
-  return checked(row, isFinancePreset, 'finance_presets', row.id);
+export function mapFinanceTemplateItem(
+  row: typeof financeTemplateItems.$inferSelect,
+): FinanceTemplateItem {
+  return checked(row, isFinanceTemplateItem, 'finance_template_items', row.id);
 }
 
-export function mapPaycheck(row: typeof financePaychecks.$inferSelect): Paycheck {
-  return checked(row, isPaycheck, 'finance_paychecks', row.paycheckKey);
+export function mapFinanceCheck(row: typeof financeChecks.$inferSelect): FinanceCheck {
+  return checked(row, isFinanceCheck, 'finance_checks', row.id);
 }
 
-export function mapPaycheckItem(row: typeof financePaycheckItems.$inferSelect): PaycheckItem {
-  return checked(row, isPaycheckItem, 'finance_paycheck_items', row.id);
+export function mapFinanceCheckItem(
+  row: typeof financeCheckItems.$inferSelect,
+): FinanceCheckItem {
+  return checked(row, isFinanceCheckItem, 'finance_check_items', row.id);
 }
 
-function upsertPresetInTx(tx: Transaction, preset: FinancePreset): FinancePreset {
-  const trimmedName = preset.name.trim();
-  const rows = tx.select().from(financePresets).all();
-  const byId = rows.find((row) => row.id === preset.id);
-  const bySlotName = rows.find(
-    (row) => row.slot === preset.slot && normalizedName(row.name) === normalizedName(trimmedName),
+function readAllInTx(tx: Transaction): FinanceBackup {
+  const checkTemplates = tx
+    .select()
+    .from(financeCheckTemplates)
+    .orderBy(asc(financeCheckTemplates.sortOrder), asc(financeCheckTemplates.name))
+    .all()
+    .map(mapFinanceCheckTemplate);
+
+  const templateItems = tx
+    .select()
+    .from(financeTemplateItems)
+    .orderBy(asc(financeTemplateItems.sortOrder), asc(financeTemplateItems.id))
+    .all()
+    .map(mapFinanceTemplateItem);
+
+  const checks = sortChecksChronologically(
+    tx.select().from(financeChecks).all().map(mapFinanceCheck),
   );
 
-  if (byId !== undefined && bySlotName !== undefined && bySlotName.id !== byId.id) {
-    if (bySlotName.isActive) {
-      throw new Error('A preset with that name already exists for this check');
-    }
-    tx.delete(financePresets).where(eq(financePresets.id, bySlotName.id)).run();
-  }
-
-  const targetId = byId?.id ?? bySlotName?.id ?? preset.id;
-  const value: FinancePreset = {
-    ...preset,
-    id: targetId,
-    name: trimmedName,
-    isActive: true,
-  };
-
-  tx.insert(financePresets)
-    .values(value)
-    .onConflictDoUpdate({ target: financePresets.id, set: value })
-    .run();
-  return value;
-}
-
-function readPaycheckInTx(tx: Transaction, paycheckKey: LocalDate): LoadedPaycheck | null {
-  const row = tx
+  const checkItems = tx
     .select()
-    .from(financePaychecks)
-    .where(eq(financePaychecks.paycheckKey, paycheckKey))
-    .get();
-  if (row === undefined) {
-    return null;
-  }
-  const items = tx
-    .select()
-    .from(financePaycheckItems)
-    .where(eq(financePaycheckItems.paycheckKey, paycheckKey))
-    .orderBy(asc(financePaycheckItems.sortOrder))
+    .from(financeCheckItems)
+    .orderBy(asc(financeCheckItems.sortOrder), asc(financeCheckItems.id))
     .all()
-    .map(mapPaycheckItem);
+    .map(mapFinanceCheckItem);
 
-  return { paycheck: mapPaycheck(row), items };
+  return { checkTemplates, templateItems, checks, checkItems };
 }
 
-function nextSortOrder(items: readonly { sortOrder: number }[]): number {
-  return items.reduce((max, item) => Math.max(max, item.sortOrder), 0) + 1;
-}
-
-function syncPresetIntoFuturePaycheck(
-  tx: Transaction,
-  futurePaycheck: Paycheck,
-  preset: FinancePreset,
-  createId: () => string,
-  insertMissing: boolean,
-): void {
-  const existingItems = tx
-    .select()
-    .from(financePaycheckItems)
-    .where(eq(financePaycheckItems.paycheckKey, futurePaycheck.paycheckKey))
-    .all()
-    .map(mapPaycheckItem);
-
-  const byPreset = existingItems.find((item) => item.presetId === preset.id);
-  if (byPreset !== undefined) {
-    tx.update(financePaycheckItems)
-      .set({
-        name: preset.name,
-        category: preset.category,
-        valueMode: preset.valueMode,
-        value: preset.value,
-        icon: preset.icon,
-        color: preset.color,
-      })
-      .where(eq(financePaycheckItems.id, byPreset.id))
-      .run();
-    return;
+function assertNonOverlappingCheckInTx(tx: Transaction, check: FinanceCheck): void {
+  if (!isValidDateRange(check.startDate, check.endDate)) {
+    throw new Error('End date cannot be earlier than start date');
   }
-
-  if (!insertMissing || (preset.slot !== 'ALL' && preset.slot !== futurePaycheck.slot)) {
-    return;
+  const existing = tx.select().from(financeChecks).all().map(mapFinanceCheck);
+  const conflict = findOverlappingCheck(check.startDate, check.endDate, existing, check.id);
+  if (conflict !== null) {
+    throw new Error(`Overlaps with "${conflict.name}" (${conflict.startDate} – ${conflict.endDate})`);
   }
-
-  const byName = existingItems.find(
-    (item) => normalizedName(item.name) === normalizedName(preset.name),
-  );
-  if (byName !== undefined) {
-    tx.update(financePaycheckItems)
-      .set({
-        presetId: preset.id,
-        name: preset.name,
-        category: preset.category,
-        valueMode: preset.valueMode,
-        value: preset.value,
-        icon: preset.icon,
-        color: preset.color,
-      })
-      .where(eq(financePaycheckItems.id, byName.id))
-      .run();
-    return;
-  }
-
-  tx.insert(financePaycheckItems)
-    .values({
-      id: createId(),
-      paycheckKey: futurePaycheck.paycheckKey,
-      presetId: preset.id,
-      name: preset.name,
-      category: preset.category,
-      valueMode: preset.valueMode,
-      value: preset.value,
-      icon: preset.icon,
-      color: preset.color,
-      isPaid: false,
-      sortOrder: nextSortOrder(existingItems),
-    })
-    .run();
 }
 
 export function createFinanceRepository(db: AppDatabase): FinanceRepository {
@@ -176,241 +102,169 @@ export function createFinanceRepository(db: AppDatabase): FinanceRepository {
   }
 
   return {
-    getOrCreateSettings(defaults) {
+    seedTemplatesIfEmpty(templates, items) {
       return transaction((tx) => {
-        const existing = tx
-          .select()
-          .from(financeSettings)
-          .where(eq(financeSettings.id, 'default'))
+        const hasAny = tx
+          .select({ id: financeCheckTemplates.id })
+          .from(financeCheckTemplates)
+          .limit(1)
           .get();
-        if (existing !== undefined) {
-          return mapFinanceSettings(existing);
+        if (hasAny !== undefined) {
+          return;
         }
-        tx.insert(financeSettings).values(defaults).run();
-        return defaults;
-      });
-    },
-
-    async updateSettings(nextSettings) {
-      await db
-        .insert(financeSettings)
-        .values(nextSettings)
-        .onConflictDoUpdate({ target: financeSettings.id, set: nextSettings });
-    },
-
-    seedPresetsIfEmpty(seeds) {
-      return transaction((tx) => {
-        const hasAny = tx.select({ id: financePresets.id }).from(financePresets).limit(1).get();
-        if (hasAny === undefined) {
-          for (const seed of seeds) {
-            upsertPresetInTx(tx, seed);
-          }
+        if (templates.length > 0) {
+          tx.insert(financeCheckTemplates).values([...templates]).run();
         }
-        return tx
-          .select()
-          .from(financePresets)
-          .where(eq(financePresets.isActive, true))
-          .orderBy(asc(financePresets.sortOrder))
-          .all()
-          .map(mapFinancePreset);
-      });
-    },
-
-    async getActivePresets() {
-      const rows = await db
-        .select()
-        .from(financePresets)
-        .where(eq(financePresets.isActive, true))
-        .orderBy(asc(financePresets.sortOrder));
-      return rows.map(mapFinancePreset);
-    },
-
-    upsertPreset(preset) {
-      return transaction((tx) => upsertPresetInTx(tx, preset));
-    },
-
-    async deactivatePreset(id) {
-      await db.update(financePresets).set({ isActive: false }).where(eq(financePresets.id, id));
-    },
-
-    getPaycheck(paycheckKey) {
-      return transaction((tx) => readPaycheckInTx(tx, paycheckKey));
-    },
-
-    saveNewPaycheck(paycheck, items) {
-      return transaction((tx) => {
-        const existing = readPaycheckInTx(tx, paycheck.paycheckKey);
-        if (existing !== null && existing.paycheck.isInitialized) {
-          return existing;
-        }
-        tx.insert(financePaychecks)
-          .values(paycheck)
-          .onConflictDoUpdate({ target: financePaychecks.paycheckKey, set: paycheck })
-          .run();
         if (items.length > 0) {
-          tx.delete(financePaycheckItems)
-            .where(eq(financePaycheckItems.paycheckKey, paycheck.paycheckKey))
-            .run();
-          tx.insert(financePaycheckItems)
-            .values([...items])
-            .run();
+          tx.insert(financeTemplateItems).values([...items]).run();
         }
-        const saved = readPaycheckInTx(tx, paycheck.paycheckKey);
-        if (saved === null) {
-          throw new Error('Failed to load newly saved paycheck');
-        }
-        return saved;
       });
     },
 
-    async updatePaycheck(paycheck) {
-      await db
-        .update(financePaychecks)
-        .set({
-          slot: paycheck.slot,
-          amount: paycheck.amount,
-          isCustomAmount: paycheck.isCustomAmount,
-          isInitialized: paycheck.isInitialized,
-        })
-        .where(eq(financePaychecks.paycheckKey, paycheck.paycheckKey));
+    loadAll() {
+      return transaction((tx) => readAllInTx(tx));
     },
 
-    replacePaycheckItems(paycheckKey, items) {
+    upsertCheckTemplate(template) {
       return transaction((tx) => {
-        tx.delete(financePaycheckItems)
-          .where(eq(financePaycheckItems.paycheckKey, paycheckKey))
+        const cleaned: FinanceCheckTemplate = {
+          ...template,
+          name: template.name.trim(),
+        };
+        tx.insert(financeCheckTemplates)
+          .values(cleaned)
+          .onConflictDoUpdate({ target: financeCheckTemplates.id, set: cleaned })
           .run();
+        return cleaned;
+      });
+    },
+
+    deleteCheckTemplate(id) {
+      return transaction((tx) => {
+        const itemRows = tx
+          .select({ id: financeTemplateItems.id })
+          .from(financeTemplateItems)
+          .where(eq(financeTemplateItems.templateId, id))
+          .all();
+        const itemIds = itemRows.map((row) => row.id);
+
+        tx.update(financeChecks)
+          .set({ templateId: null })
+          .where(eq(financeChecks.templateId, id))
+          .run();
+
+        if (itemIds.length > 0) {
+          tx.update(financeCheckItems)
+            .set({ templateItemId: null })
+            .where(inArray(financeCheckItems.templateItemId, itemIds))
+            .run();
+        }
+
+        tx.delete(financeCheckTemplates).where(eq(financeCheckTemplates.id, id)).run();
+      });
+    },
+
+    upsertTemplateItem(item) {
+      return transaction((tx) => {
+        const cleaned: FinanceTemplateItem = { ...item, name: item.name.trim() };
+        tx.insert(financeTemplateItems)
+          .values(cleaned)
+          .onConflictDoUpdate({ target: financeTemplateItems.id, set: cleaned })
+          .run();
+        return cleaned;
+      });
+    },
+
+    deleteTemplateItem(id) {
+      return transaction((tx) => {
+        tx.update(financeCheckItems)
+          .set({ templateItemId: null })
+          .where(eq(financeCheckItems.templateItemId, id))
+          .run();
+        tx.delete(financeTemplateItems).where(eq(financeTemplateItems.id, id)).run();
+      });
+    },
+
+    insertCheckWithItems(check, items) {
+      return transaction((tx) => {
+        const cleaned: FinanceCheck = { ...check, name: check.name.trim() };
+        assertNonOverlappingCheckInTx(tx, cleaned);
+        tx.insert(financeChecks).values(cleaned).run();
         if (items.length > 0) {
-          tx.insert(financePaycheckItems)
-            .values([...items])
+          tx.insert(financeCheckItems)
+            .values(items.map((item) => ({ ...item, name: item.name.trim() })))
             .run();
         }
       });
     },
 
-    async upsertItem(item) {
-      await db
-        .insert(financePaycheckItems)
-        .values(item)
-        .onConflictDoUpdate({ target: financePaycheckItems.id, set: item });
-    },
-
-    async setItemPaid(id, isPaid) {
-      await db
-        .update(financePaycheckItems)
-        .set({ isPaid })
-        .where(eq(financePaycheckItems.id, id));
-    },
-
-    async deleteItem(id) {
-      await db.delete(financePaycheckItems).where(eq(financePaycheckItems.id, id));
-    },
-
-    async updateFutureUncustomizedPaycheckAmounts(fromPaycheckKey, amount) {
-      await db
-        .update(financePaychecks)
-        .set({ amount })
-        .where(
-          and(
-            gt(financePaychecks.paycheckKey, fromPaycheckKey),
-            eq(financePaychecks.isCustomAmount, false),
-          ),
-        );
-    },
-
-    syncPresetToFuturePaychecks(preset, afterPaycheckKey, createId, insertMissing) {
+    updateCheck(check) {
       return transaction((tx) => {
-        const futurePaychecks = tx
-          .select()
-          .from(financePaychecks)
-          .where(
-            and(
-              gt(financePaychecks.paycheckKey, afterPaycheckKey),
-              eq(financePaychecks.isInitialized, true),
-            ),
-          )
-          .all()
-          .map(mapPaycheck);
-
-        for (const futurePaycheck of futurePaychecks) {
-          syncPresetIntoFuturePaycheck(tx, futurePaycheck, preset, createId, insertMissing);
-        }
+        const cleaned: FinanceCheck = { ...check, name: check.name.trim() };
+        assertNonOverlappingCheckInTx(tx, cleaned);
+        tx.update(financeChecks)
+          .set({
+            name: cleaned.name,
+            startDate: cleaned.startDate,
+            endDate: cleaned.endDate,
+            color: cleaned.color,
+            templateId: cleaned.templateId,
+            manualAmountOverride: cleaned.manualAmountOverride,
+            sortOrder: cleaned.sortOrder,
+          })
+          .where(eq(financeChecks.id, cleaned.id))
+          .run();
       });
     },
 
-    reanchorFuturePaychecks(anchorPaydayDate, fromPaycheckKey) {
+    async deleteCheck(id) {
+      await db.delete(financeChecks).where(eq(financeChecks.id, id));
+    },
+
+    upsertCheckItem(item) {
       return transaction((tx) => {
-        const rows = tx
-          .select()
-          .from(financePaychecks)
-          .where(gte(financePaychecks.paycheckKey, fromPaycheckKey))
-          .all()
-          .map(mapPaycheck);
-        for (const row of rows) {
-          const nextSlot = getPaycheckSlotForDate(anchorPaydayDate, row.paycheckKey);
-          if (nextSlot !== row.slot) {
-            tx.update(financePaychecks)
-              .set({ slot: nextSlot })
-              .where(eq(financePaychecks.paycheckKey, row.paycheckKey))
-              .run();
-          }
-        }
+        const cleaned: FinanceCheckItem = { ...item, name: item.name.trim() };
+        tx.insert(financeCheckItems)
+          .values(cleaned)
+          .onConflictDoUpdate({ target: financeCheckItems.id, set: cleaned })
+          .run();
+        return cleaned;
       });
+    },
+
+    async setCheckItemPaid(id, isPaid) {
+      await db.update(financeCheckItems).set({ isPaid }).where(eq(financeCheckItems.id, id));
+    },
+
+    async deleteCheckItem(id) {
+      await db.delete(financeCheckItems).where(eq(financeCheckItems.id, id));
     },
 
     backup() {
-      return transaction((tx) => {
-        const settingsRow = tx
-          .select()
-          .from(financeSettings)
-          .where(eq(financeSettings.id, 'default'))
-          .get();
-        return {
-          settings: settingsRow !== undefined ? mapFinanceSettings(settingsRow) : null,
-          presets: tx
-            .select()
-            .from(financePresets)
-            .orderBy(asc(financePresets.sortOrder))
-            .all()
-            .map(mapFinancePreset),
-          paychecks: tx.select().from(financePaychecks).all().map(mapPaycheck),
-          items: tx
-            .select()
-            .from(financePaycheckItems)
-            .orderBy(asc(financePaycheckItems.sortOrder))
-            .all()
-            .map(mapPaycheckItem),
-        };
-      });
+      return transaction((tx) => readAllInTx(tx));
     },
 
-    async restore(data: FinanceBackup) {
+    restore(data) {
       if (!isFinanceBackup(data)) {
-        throw new Error('Invalid finance backup');
+        return Promise.reject(new Error('Invalid finance backup payload'));
       }
-      await transaction((tx) => {
-        tx.delete(financePaycheckItems).run();
-        tx.delete(financePaychecks).run();
-        tx.delete(financePresets).run();
-        tx.delete(financeSettings).run();
+      return transaction((tx) => {
+        tx.delete(financeCheckItems).run();
+        tx.delete(financeChecks).run();
+        tx.delete(financeTemplateItems).run();
+        tx.delete(financeCheckTemplates).run();
 
-        if (data.settings !== null) {
-          tx.insert(financeSettings).values(data.settings).run();
+        if (data.checkTemplates.length > 0) {
+          tx.insert(financeCheckTemplates).values([...data.checkTemplates]).run();
         }
-        if (data.presets.length > 0) {
-          tx.insert(financePresets)
-            .values([...data.presets])
-            .run();
+        if (data.templateItems.length > 0) {
+          tx.insert(financeTemplateItems).values([...data.templateItems]).run();
         }
-        if (data.paychecks.length > 0) {
-          tx.insert(financePaychecks)
-            .values([...data.paychecks])
-            .run();
+        if (data.checks.length > 0) {
+          tx.insert(financeChecks).values([...data.checks]).run();
         }
-        if (data.items.length > 0) {
-          tx.insert(financePaycheckItems)
-            .values([...data.items])
-            .run();
+        if (data.checkItems.length > 0) {
+          tx.insert(financeCheckItems).values([...data.checkItems]).run();
         }
       });
     },

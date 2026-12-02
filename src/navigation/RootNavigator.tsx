@@ -1,8 +1,8 @@
 import type { ReactElement } from 'react';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { ROOT_ROUTES } from '@/constants/routes';
+import { FinanceTemplatesScreen } from '@/screens/FinanceTemplates';
 import { OnboardingScreen } from '@/screens/Onboarding';
-import { PresetsManagerScreen } from '@/screens/PresetsManager';
 import { ReminderSettingsScreen } from '@/screens/ReminderSettings';
 import { RotationWizardScreen } from '@/screens/RotationWizard';
 import { ShiftEditorScreen } from '@/screens/ShiftEditor';
@@ -29,7 +29,7 @@ export function RootNavigator(): ReactElement {
       <Stack.Screen name={ROOT_ROUTES.TEMPLATE_EDITOR} component={TemplateEditorScreen} />
       <Stack.Screen name={ROOT_ROUTES.ROTATION_WIZARD} component={RotationWizardScreen} />
       <Stack.Screen name={ROOT_ROUTES.REMINDER_SETTINGS} component={ReminderSettingsScreen} />
-      <Stack.Screen name={ROOT_ROUTES.PRESETS_MANAGER} component={PresetsManagerScreen} />
+      <Stack.Screen name={ROOT_ROUTES.FINANCE_TEMPLATES} component={FinanceTemplatesScreen} />
     </Stack.Navigator>
   );
 }

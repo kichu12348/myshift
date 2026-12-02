@@ -57,14 +57,20 @@ jest.mock('@/db', () => ({
       insertMany: jest.fn().mockResolvedValue(undefined),
     },
     finance: {
-      backup: jest.fn().mockResolvedValue({ settings: null, presets: [], paychecks: [], items: [] }),
-      restore: jest.fn().mockResolvedValue(undefined),
-      getOrCreateSettings: jest.fn().mockResolvedValue({
-        id: 'default',
-        anchorPaydayDate: '2026-11-06',
-        defaultPaycheckAmount: 2500,
+      backup: jest.fn().mockResolvedValue({
+        checkTemplates: [],
+        templateItems: [],
+        checks: [],
+        checkItems: [],
       }),
-      seedPresetsIfEmpty: jest.fn().mockResolvedValue([]),
+      restore: jest.fn().mockResolvedValue(undefined),
+      seedTemplatesIfEmpty: jest.fn().mockResolvedValue(undefined),
+      loadAll: jest.fn().mockResolvedValue({
+        checkTemplates: [],
+        templateItems: [],
+        checks: [],
+        checkItems: [],
+      }),
     },
   },
 }));
@@ -155,8 +161,8 @@ describe('SettingsScreen', () => {
     expect(screen.getByText('Manage your shift templates')).toBeTruthy();
     expect(screen.getByText('1 active')).toBeTruthy();
 
-    expect(screen.getByText('Finance Presets')).toBeTruthy();
-    expect(screen.getByText('Manage recurring paycheck bills')).toBeTruthy();
+    expect(screen.getByText('Check Templates')).toBeTruthy();
+    expect(screen.getByText('Manage custom paycheck templates')).toBeTruthy();
 
     expect(screen.getByText('Repeating Rotations')).toBeTruthy();
     expect(screen.getByText('Configure repeating shift cycles')).toBeTruthy();
@@ -222,9 +228,9 @@ describe('SettingsScreen', () => {
     await fireEvent.press(templatesRow);
     expect(mockNavigate).toHaveBeenCalledWith(ROOT_ROUTES.TEMPLATE_LIST);
 
-    const financePresetsRow = screen.getByLabelText('Finance Presets');
-    await fireEvent.press(financePresetsRow);
-    expect(mockNavigate).toHaveBeenCalledWith(ROOT_ROUTES.PRESETS_MANAGER);
+    const financeTemplatesRow = screen.getByLabelText('Check Templates');
+    await fireEvent.press(financeTemplatesRow);
+    expect(mockNavigate).toHaveBeenCalledWith(ROOT_ROUTES.FINANCE_TEMPLATES);
 
     const rotationsRow = screen.getByLabelText('Repeating Rotations');
     await fireEvent.press(rotationsRow);

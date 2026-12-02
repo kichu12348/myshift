@@ -1,20 +1,23 @@
-import { isLocalDate } from '../dates';
+import { compareLocalDates, isLocalDate } from '../dates';
 import { toCents } from './money';
+import { hasDateRangeOverlap } from './ranges';
 import type {
   FinanceAllocationFields,
   FinanceBackup,
   FinanceCategory,
-  FinancePreset,
-  FinanceSettings,
+  FinanceCheck,
+  FinanceCheckItem,
+  FinanceCheckTemplate,
+  FinanceTemplateItem,
   FinanceValueMode,
-  Paycheck,
-  PaycheckItem,
-  PaycheckSlot,
-  PresetSlot,
 } from './types';
 
 export const FINANCE_PALETTE_KEYS = [
-  'Amber',
+  'blue',
+  'purple',
+  'emerald',
+  'amber',
+  'rose',
   'Orange',
   'Red',
   'Steel blue',
@@ -51,16 +54,15 @@ function isValidMoney(value: unknown): value is number {
   );
 }
 
+function isNullableIntInRange(value: unknown, min: number, max: number): value is number | null {
+  if (value === null) {
+    return true;
+  }
+  return typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max;
+}
+
 export function normalizedName(value: string): string {
   return value.trim().replace(/\s+/g, ' ').toLowerCase();
-}
-
-export function isPaycheckSlot(value: unknown): value is PaycheckSlot {
-  return value === 'A' || value === 'B' || value === 'C';
-}
-
-export function isPresetSlot(value: unknown): value is PresetSlot {
-  return value === 'A' || value === 'B' || value === 'C' || value === 'ALL';
 }
 
 export function isFinanceCategory(value: unknown): value is FinanceCategory {
@@ -116,56 +118,72 @@ export function isFinanceAllocationFields(value: unknown): value is FinanceAlloc
   return true;
 }
 
-export function isFinanceSettings(value: unknown): value is FinanceSettings {
-  if (!isRecord(value)) {
-    return false;
-  }
-  return (
-    value['id'] === 'default' &&
-    typeof value['anchorPaydayDate'] === 'string' &&
-    isLocalDate(value['anchorPaydayDate']) &&
-    isValidMoney(value['defaultPaycheckAmount'])
-  );
-}
-
-export function isFinancePreset(value: unknown): value is FinancePreset {
+export function isFinanceCheckTemplate(value: unknown): value is FinanceCheckTemplate {
   if (!isRecord(value)) {
     return false;
   }
   return (
     isNonEmptyString(value['id']) &&
-    isPresetSlot(value['slot']) &&
+    isNonEmptyString(value['name']) &&
+    isFinanceColor(value['color']) &&
+    isNullableIntInRange(value['defaultDurationDays'], 1, 366) &&
+    isNullableIntInRange(value['defaultStartDay'], 1, 31) &&
+    isNullableIntInRange(value['defaultEndDay'], 1, 31) &&
+    typeof value['sortOrder'] === 'number' &&
+    Number.isInteger(value['sortOrder'])
+  );
+}
+
+export function isFinanceTemplateItem(value: unknown): value is FinanceTemplateItem {
+  if (!isRecord(value)) {
+    return false;
+  }
+  return (
+    isNonEmptyString(value['id']) &&
+    isNonEmptyString(value['templateId']) &&
     typeof value['sortOrder'] === 'number' &&
     Number.isInteger(value['sortOrder']) &&
-    typeof value['isActive'] === 'boolean' &&
     isFinanceAllocationFields(value)
   );
 }
 
-export function isPaycheck(value: unknown): value is Paycheck {
+export function isFinanceCheck(value: unknown): value is FinanceCheck {
   if (!isRecord(value)) {
     return false;
   }
+  const startDate = value['startDate'];
+  const endDate = value['endDate'];
+  const templateId = value['templateId'];
+  const manualOverride = value['manualAmountOverride'];
+  if (typeof startDate !== 'string' || !isLocalDate(startDate)) {
+    return false;
+  }
+  if (typeof endDate !== 'string' || !isLocalDate(endDate)) {
+    return false;
+  }
+  if (compareLocalDates(startDate, endDate) > 0) {
+    return false;
+  }
   return (
-    typeof value['paycheckKey'] === 'string' &&
-    isLocalDate(value['paycheckKey']) &&
-    isPaycheckSlot(value['slot']) &&
-    isValidMoney(value['amount']) &&
-    typeof value['isCustomAmount'] === 'boolean' &&
-    typeof value['isInitialized'] === 'boolean'
+    isNonEmptyString(value['id']) &&
+    isNonEmptyString(value['name']) &&
+    isFinanceColor(value['color']) &&
+    (templateId === null || isNonEmptyString(templateId)) &&
+    (manualOverride === null || isValidMoney(manualOverride)) &&
+    typeof value['sortOrder'] === 'number' &&
+    Number.isInteger(value['sortOrder'])
   );
 }
 
-export function isPaycheckItem(value: unknown): value is PaycheckItem {
+export function isFinanceCheckItem(value: unknown): value is FinanceCheckItem {
   if (!isRecord(value)) {
     return false;
   }
-  const presetId = value['presetId'];
+  const templateItemId = value['templateItemId'];
   return (
     isNonEmptyString(value['id']) &&
-    typeof value['paycheckKey'] === 'string' &&
-    isLocalDate(value['paycheckKey']) &&
-    (presetId === null || isNonEmptyString(presetId)) &&
+    isNonEmptyString(value['checkId']) &&
+    (templateItemId === null || isNonEmptyString(templateItemId)) &&
     typeof value['isPaid'] === 'boolean' &&
     typeof value['sortOrder'] === 'number' &&
     Number.isInteger(value['sortOrder']) &&
@@ -177,41 +195,51 @@ export function isFinanceBackup(value: unknown): value is FinanceBackup {
   if (!isRecord(value)) {
     return false;
   }
-  const settings = value['settings'];
-  const presets = value['presets'];
-  const paychecks = value['paychecks'];
-  const items = value['items'];
+  const checkTemplates = value['checkTemplates'];
+  const templateItems = value['templateItems'];
+  const checks = value['checks'];
+  const checkItems = value['checkItems'];
 
-  if (settings !== null && !isFinanceSettings(settings)) {
+  if (!Array.isArray(checkTemplates) || !checkTemplates.every(isFinanceCheckTemplate)) {
     return false;
   }
-  if (!Array.isArray(presets) || !presets.every(isFinancePreset)) {
+  if (!Array.isArray(templateItems) || !templateItems.every(isFinanceTemplateItem)) {
     return false;
   }
-  if (!Array.isArray(paychecks) || !paychecks.every(isPaycheck)) {
+  if (!Array.isArray(checks) || !checks.every(isFinanceCheck)) {
     return false;
   }
-  if (!Array.isArray(items) || !items.every(isPaycheckItem)) {
-    return false;
-  }
-
-  const paycheckKeys = new Set(paychecks.map((p) => p.paycheckKey));
-  if (paycheckKeys.size !== paychecks.length) {
-    return false;
-  }
-  if (!items.every((item) => paycheckKeys.has(item.paycheckKey))) {
-    return false;
-  }
-  if (new Set(items.map((item) => item.id)).size !== items.length) {
-    return false;
-  }
-  if (new Set(presets.map((preset) => preset.id)).size !== presets.length) {
+  if (!Array.isArray(checkItems) || !checkItems.every(isFinanceCheckItem)) {
     return false;
   }
 
-  const slotNameKeys = new Set(
-    presets.filter((p) => p.isActive).map((p) => `${p.slot}:${normalizedName(p.name)}`),
-  );
-  const activePresetsCount = presets.filter((p) => p.isActive).length;
-  return slotNameKeys.size === activePresetsCount;
+  const templateIds = new Set(checkTemplates.map((t) => t.id));
+  if (templateIds.size !== checkTemplates.length) {
+    return false;
+  }
+  if (
+    new Set(templateItems.map((i) => i.id)).size !== templateItems.length ||
+    !templateItems.every((i) => templateIds.has(i.templateId))
+  ) {
+    return false;
+  }
+
+  const checkIds = new Set(checks.map((c) => c.id));
+  if (checkIds.size !== checks.length) {
+    return false;
+  }
+  if (
+    new Set(checkItems.map((i) => i.id)).size !== checkItems.length ||
+    !checkItems.every((i) => checkIds.has(i.checkId))
+  ) {
+    return false;
+  }
+
+  for (const check of checks) {
+    if (hasDateRangeOverlap(check.startDate, check.endDate, checks, check.id)) {
+      return false;
+    }
+  }
+
+  return true;
 }

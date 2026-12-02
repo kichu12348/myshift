@@ -3,10 +3,10 @@ export { useDatabaseMigrations, type MigrationResult } from './migrate';
 export { DataIntegrityError } from './errors';
 
 export {
-  financeSettings,
-  financePresets,
-  financePaychecks,
-  financePaycheckItems,
+  financeCheckTemplates,
+  financeTemplateItems,
+  financeChecks,
+  financeCheckItems,
   rotationExceptions,
   rotations,
   scheduledReminders,

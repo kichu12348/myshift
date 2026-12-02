@@ -11,6 +11,8 @@ import m0006 from './0006_harsh_virginia_dare.sql';
 import m0007 from './0007_slimy_the_enforcers.sql';
 import m0008 from './0008_drop_legacy_finance.sql';
 import m0009 from './0009_add_biweekly_finance.sql';
+import m0010 from './0010_drop_biweekly_finance.sql';
+import m0011 from './0011_add_checks_finance.sql';
 
   export default {
     journal,
@@ -24,7 +26,9 @@ m0005,
 m0006,
 m0007,
 m0008,
-m0009
+m0009,
+m0010,
+m0011
     }
   }
   

@@ -6,7 +6,7 @@ export const ROOT_ROUTES = {
   TEMPLATE_EDITOR: 'TemplateEditor',
   ROTATION_WIZARD: 'RotationWizard',
   REMINDER_SETTINGS: 'ReminderSettings',
-  PRESETS_MANAGER: 'PresetsManager',
+  FINANCE_TEMPLATES: 'FinanceTemplates',
 } as const;
 
 export const TAB_ROUTES = {

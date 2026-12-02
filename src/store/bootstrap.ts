@@ -63,8 +63,8 @@ export async function initializeStores(): Promise<void> {
     useFinanceStore.getState().reset();
     await useFinanceStore.getState().initialize();
     const financeState = useFinanceStore.getState();
-    if (financeState.presetsStatus === 'error') {
-      throw new Error(financeState.presetsError ?? 'Failed to load finance presets');
+    if (financeState.status === 'error') {
+      throw new Error(financeState.error ?? 'Failed to load finance data');
     }
 
     logger.info('Store initialization complete');
@@ -155,7 +155,7 @@ export async function restoreDatabaseAndStores(payload: BackupPayload): Promise<
   await repositories.settings.update(payload.settings);
 
   await repositories.finance.restore(
-    payload.finance ?? { settings: null, presets: [], paychecks: [], items: [] },
+    payload.finance ?? { checkTemplates: [], templateItems: [], checks: [], checkItems: [] },
   );
 
   // 3. Re-run initializeStores to reload settings, templates, rotations, and finance into Zustand

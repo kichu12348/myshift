@@ -71,6 +71,20 @@
       "when": 1796220303761,
       "tag": "0009_add_biweekly_finance",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1796223045144,
+      "tag": "0010_drop_biweekly_finance",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1796223083535,
+      "tag": "0011_add_checks_finance",
+      "breakpoints": true
     }
   ]
 }

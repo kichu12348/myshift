@@ -54,8 +54,8 @@ export function Button({
       hitSlop={styles.hitSlop}
     >
       <View style={styles.content}>
-        {iconName !== undefined ? <Icon name={iconName} size={16} tone={tone} /> : null}
-        <Text variant="bodySmall" weight="semibold" tone={tone}>
+        {iconName !== undefined ? <Icon name={iconName} size={18} tone={tone} /> : null}
+        <Text variant="body" weight="semibold" tone={tone}>
           {label}
         </Text>
       </View>
@@ -65,11 +65,9 @@ export function Button({
 
 const useStyles = makeStyles((theme) => ({
   button: {
-    minHeight: theme.sizes.touchTarget,
-    minWidth: theme.sizes.touchTarget,
-    borderRadius: theme.radius.sm,
+    borderRadius: theme.radius.md,
     paddingHorizontal: theme.spacing.lg,
-    paddingVertical: theme.spacing.sm,
+    paddingVertical: theme.spacing.md,
     alignItems: 'center',
     justifyContent: 'center',
   },
